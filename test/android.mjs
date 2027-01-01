@@ -11,7 +11,7 @@ const control = async (q = '') => (await fetch(`http://127.0.0.1:8799/control?${
 let n = 0;
 const ok = (c, what) => { if (!c) throw new Error(what); n++; console.log(`ok   ${what}`); };
 const until = async (what, seconds, f) => { const t = Date.now(); for (;;) { let v; try { v = await f(); } catch { v = null; } if (v) { ok(true, `${what} (${Math.round((Date.now() - t) / 1000)} s)`); return v; } if (Date.now() - t > seconds * 1000) throw new Error(`${what}: not within ${seconds} s`); await sleep(0.5); } };
-const API = Number(sh('getprop ro.build.version.sdk'));
+const API = Number(sh('getprop ro.build.version.sdk')) || 0;
 const shot = (name) => fs.writeFileSync(`${SHOTS}/${API}-${name}.png`, execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1e8 }));
 const services = () => sh(`dumpsys activity services ${APP}`);
 const serving = () => /ServiceRecord\{[^}]*WatchService/.test(services());
@@ -41,6 +41,8 @@ const open = async () => { sh(`am start -W -n ${APP}/.MainActivity`); await unti
 
 async function main() {
   console.log(`Android API ${API}, WebView ${sh("dumpsys webviewupdate | grep 'Current WebView'")}`);
+  // A fresh emulator can restart its own system once more after it says it has started.
+  let steady = 0; await until('Android is ready', 400, async () => { const up = /package:/.test(sh('pm path android')) && /mCurrentFocus=Window/.test(sh('dumpsys window | grep mCurrentFocus')); steady = up ? steady + 1 : 0; await sleep(3); return steady >= 10; });
   sh('settings put global window_animation_scale 0; settings put global hide_error_dialogs 1; input keyevent 82'); // slow emulators show "isn't responding" pop-ups for other apps
   await control('looks=15,60'); await control('played=1');
   adb('install', '-r', `${APKS}/chess.apk`);
@@ -106,7 +108,7 @@ async function main() {
     if (b) { shot('9-confirm'); sh(`input tap ${(+b[1] + +b[3]) / 2} ${(+b[2] + +b[4]) / 2}`); await sleep(3); }
     return false;
   });
-  await until('watching again after the update', 60, serving); await open(); await shows('Latest game'); ok(JSON.parse(await js('phone.state()')).version === '99.0', 'settings and games kept'); shot('10-updated');
+  await until('watching again after the update', 60, serving); await open(); await shows('Latest game'); ok(JSON.parse(await js('phone.state()')).version === '99.0', 'settings and games kept'); await sleep(3); shot('10-updated');
   const crash = adb('logcat', '-d', '-b', 'crash'); ok(!crash.includes(APP), `no crashes ${crash.slice(0, 1500)}`);
 }
 main().then(() => { console.log(`${n} passed on API ${API}`); process.exit(0); }, async (e) => {
