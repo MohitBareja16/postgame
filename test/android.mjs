@@ -58,7 +58,17 @@ async function main() {
   await tap('Set it up'); await shows('Your chess.com username');
   await js("document.getElementById('name').value='pawnpusher'"); await tap('Continue'); await shows('Create your reviewer'); shot('2-key');
   await js("phone.copy('wrong')"); await tap('Paste key'); await shows("That isn't a Cloudflare key");
-  await inFront(); await js(`phone.copy('${KEY}')`); await tap('Paste key'); await shows('Where should cards go?', 90); shot('3-places');
+  // Soon after a first start, Google Play services restarts itself and Android closes the apps that use it.
+  // The app then opens at the same step, where the person taps the button again.
+  for (let tries = 1; ; tries++) {
+    await inFront(); await js(`phone.copy('${KEY}')`); await tap('Paste key');
+    try { await shows('Where should cards go?', 90); break; } catch (e) {
+      if (tries === 3 || sh(`pidof ${APP}`)) throw e;
+      console.log(`note: Android closed the app: ${sh("logcat -d -b events | grep am_kill | grep " + APP + " | tail -1")}`);
+      await open(); ok((await text()).includes('Create your reviewer'), 'opens again at the same step');
+    }
+  }
+  shot('3-places');
   ok(JSON.parse(await js('phone.state()')).cloudKey, 'the key is kept, encrypted');
   ok(!sh(`run-as ${APP} cat shared_prefs/postgame.xml`).includes(KEY), "and cannot be read from the app's files");
   await tap('Continue'); await shows('Let it notice'); await js("phone.open('usage')"); await sleep(3); ok(/settings/i.test(sh('dumpsys window | grep mCurrentFocus')), "the button opens Android's usage access page"); shot('4-usage'); sh('input keyevent 4');

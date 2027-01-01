@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 50
     strategy:
       fail-fast: false
-      matrix: { api: [34], copy: [1, 2, 3, 4] } # the Android 17 emulator keeps restarting itself on GitHub's machines
+      matrix: { api: [29, 34, 36] } # the Android 17 emulator keeps restarting itself on GitHub's machines
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -48,4 +48,4 @@ jobs:
           script: ./test/run-android.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "screens-${{ matrix.api }}-${{ matrix.copy }}", path: build/shots }
+        with: { name: "screens-${{ matrix.api }}", path: build/shots }
