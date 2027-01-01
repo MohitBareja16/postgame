@@ -44,9 +44,9 @@ const SHORT = [2];                // the same, if chess.com was open for less th
 const REST = 3900;                // seconds to leave a source alone before asking it again
 const TRIES = 3;                  // sources to ask per look
 const REGIONS = ['apac', 'oc', 'wnam', 'afr', 'eeur', 'enam', 'weur'];
-const NODES = 2000000;            // search effort per position: about 23 moves deep in the middlegame
-const BATCH = 4;                  // positions per piece of work, to stay well inside the CPU limit of 30 seconds
-const PACE = 900;                 // milliseconds per position, until the bot has timed itself
+const NODES = 2000000;            // search effort per position
+const BATCH = 2;                  // positions per piece of work: four took up to 29.9 of the 30 CPU seconds allowed
+const PACE = 700;                 // milliseconds per position, until the bot has timed itself
 const SOURCES = ['', '/pgn'].flatMap((format) => REGIONS.map((region) => region + format));
 const TAIL = 40;                  // newest games to read from a month
 const MAX_JOBS = 10;
@@ -189,10 +189,11 @@ export class Coach extends DurableObject {
     const next = this.read('asked') || job || seeking ? Date.now() : this.read('looks', [])[0];
     const total = job?.moves ? job.moves.length + 1 : 60;
     const done = job?.evals ? job.evals.filter(Boolean).length : 0;
-    // Work comes back in pieces, seconds apart. In between, the clock tells how far it should be.
-    const pace = this.read('pace4', PACE), spent = job?.began ? Date.now() - job.began : 0;
-    const share = Math.max(done / total, Math.min(0.95, spent / (total * pace)));
-    const left = Math.ceil(Math.max((total * pace - spent) / 1000, ((1 - share) * total * pace) / 3000)) + 3;
+    // How long it will take: first from earlier games, then from how fast this one is going.
+    const spent = job?.began ? Date.now() - job.began : 0, real = done / total;
+    const whole = real > 0.1 ? spent / real : total * this.read('pace4', PACE);
+    const share = Math.max(real, Math.min(0.95, spent / whole));
+    const left = Math.ceil((whole * (1 - share)) / 1000) + 3;
     let bot = c.telegram?.bot;
     if (!bot && this.token()) {
       bot = (await telegram(this.token(), 'getMe', {}).catch(() => ({}))).username || '';

@@ -1,7 +1,7 @@
 # Changes
 
 ## 1.3
-- Every game is now searched 8 times deeper. A review takes a minute or two longer, and the progress bar shows how long
+- Every game now gets 8 times more engine work. A review takes one to two minutes, and the progress bar shows how long
 - Accuracy is much closer to chess.com's
 - Game rating starts from your own rating, like chess.com's, instead of showing 2300 for a good blitz game
 - Brilliant, Great, Best, Mistake, Miss and Blunder follow the limits chess.com publishes, and take your rating into account
