@@ -62,8 +62,10 @@ public class WatchService extends Service {
         Log.i(TAG, "watch: " + ready + ", switched on and set up: " + Store.ready(context) + ", usage access: " + allowed(context));
         try {
             if (!ready) {
+                WatchJob.cancel(context);
                 context.stopService(intent);
             } else {
+                WatchJob.keep(context);
                 context.startForegroundService(intent);
             }
         } catch (RuntimeException e) { // Android sometimes refuses in the background; opening the app starts it

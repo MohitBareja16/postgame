@@ -44,6 +44,8 @@
         android:permission="android.permission.BIND_JOB_SERVICE" />
     <service android:name=".CardJob" android:exported="false"
         android:permission="android.permission.BIND_JOB_SERVICE" />
+    <service android:name=".WatchJob" android:exported="false"
+        android:permission="android.permission.BIND_JOB_SERVICE" />
     <receiver android:name=".InstallReceiver" android:exported="false" />
     <receiver android:name=".BootReceiver" android:exported="true">
       <intent-filter>

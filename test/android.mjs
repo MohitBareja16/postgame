@@ -38,7 +38,7 @@ const text = () => js("document.querySelector('main').innerText");
 const shows = (t, s = 15) => until(`shows "${t}"`, s, async () => (await text()).includes(t));
 const tap = async (t) => { if (!(await js(`(()=>{const b=[...document.querySelectorAll('button')].find(b=>!b.disabled&&b.offsetParent&&b.innerText.includes(${JSON.stringify(t)}));b&&b.click();return !!b})()`))) throw new Error(`no button "${t}" in: ${await text()}`); };
 // Android only lets the app in front read what was copied. On a slow emulator something else can be in front for a moment.
-const inFront = () => until('app is in front', 60, async () => { const f = sh('dumpsys window | grep mCurrentFocus'); if (f.includes(APP)) return true; console.log(`note: in front is ${f}`); sh('input keyevent 4'); await sleep(1); sh(`am start -W -n ${APP}/.MainActivity`); await sleep(2); return false; });
+const inFront = () => until('app is in front', 60, async () => { const f = sh('dumpsys window | grep mCurrentFocus'); if (f.includes(APP)) return true; console.log(`note: in front is ${f}`); if (f.includes('launcher')) sh('am force-stop com.google.android.apps.nexuslauncher'); await sleep(2); // it freezes at times sh(`am start -W -n ${APP}/.MainActivity`); await sleep(2); return false; });
 const open = async () => { sh(`am start -W -n ${APP}/.MainActivity`); await until('app opens', 40, async () => { await attach(); return (await text()).length > 10; }); };
 
 async function main() {
@@ -95,7 +95,7 @@ async function main() {
 
   chess(); await sleep(6); sh('input keyevent 223'); await until('screen switched off in chess.com: bot told', 45, async () => (await control()).pings === pings + 2); sh('input keyevent 224'); sh('input keyevent 82'); home();
 
-  await open(); await js("go('home')"); await js("document.querySelector('.power').click()"); await sleep(2); ok(!serving(), 'switched off: nothing runs'); shot('8-off');
+  await open(); await js("go('home')"); await js("document.querySelector('.power').click()"); await sleep(2); ok(!serving(), 'switched off: nothing runs'); ok(!/u0a\d+.*app.postgame.chess\/.Watch/.test(sh('dumpsys jobscheduler | grep "JOB #"')), 'and nothing is planned'); shot('8-off');
   chess(); await sleep(5); home(); await sleep(35); ok((await control()).pings === pings + 2, 'switched off: no signal');
   await open(); await js("document.querySelector('.power').click()"); await until('switched on again: the missed game is reported', 45, async () => (await control()).pings === pings + 3); ok(serving(), 'watching again');
 
@@ -103,6 +103,9 @@ async function main() {
   ok(JSON.parse(await js('phone.state()')).status.phone, 'bot kept its address');
 
   sh('appops write-settings'); await sleep(2); // Android saves permissions set by command only now and then
+  sh(`am stopservice -n ${APP}/.WatchService`); sh(`run-as ${APP} am stopservice ${APP}/.WatchService`); await sleep(2);
+  if (!serving()) { sh(`cmd jobscheduler run -f ${APP} 3`); await until('closed by the phone: the hourly check starts it again', 30, serving); } else { ok(/app.postgame.chess\/.WatchJob/.test(sh('dumpsys jobscheduler')), 'the hourly check is planned'); }
+
   adb('reboot'); await sleep(15); adb('wait-for-device'); await until('phone restarted', 240, () => sh('getprop sys.boot_completed') === '1'); await until('watching after a restart without opening the app', 120, serving); sh('input keyevent 82');
   pings = (await control()).pings; await sleep(10); chess(); await sleep(8); home(); await until('and still notices', 60, async () => (await control()).pings === pings + 1);
 
@@ -120,7 +123,7 @@ async function main() {
     if (b) { shot('9-confirm'); sh(`input tap ${(+b[1] + +b[3]) / 2} ${(+b[2] + +b[4]) / 2}`); await sleep(3); }
     return false;
   });
-  await until('watching again after the update', 60, serving); await open(); await shows('Latest game'); ok(JSON.parse(await js('phone.state()')).version === '99.0', 'settings and games kept'); await sleep(3); shot('10-updated');
+  await until('watching again after the update', 150, serving); await open(); await shows('Latest game'); ok(JSON.parse(await js('phone.state()')).version === '99.0', 'settings and games kept'); await sleep(3); shot('10-updated');
   const crash = adb('logcat', '-d', '-b', 'crash'); ok(!crash.includes(APP), `no crashes ${crash.slice(0, 1500)}`);
 }
 main().then(() => { console.log(`${n} passed on API ${API}`); process.exit(0); }, async (e) => {

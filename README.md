@@ -25,6 +25,7 @@ Android does this for every app installed from a file. Allow it once:
 
 ## Power use
 The app checks which app is open every 15 seconds while the screen is on, and does nothing while it is off.
+Once an hour Android checks that the app is still running.
 The switch on the home screen stops it completely.
 
 ## Making a new version

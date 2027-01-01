@@ -92,6 +92,7 @@ final class Updater {
             PackageInstaller.Session session = installer.openSession(id);
             try {
                 download(update, session, progress);
+                if (Store.ready(context)) WatchJob.soon(context);
                 int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0); // Android adds the result to it
                 session.commit(PendingIntent.getBroadcast(context, id, new Intent(context, InstallReceiver.class), flags).getIntentSender());
             } finally {

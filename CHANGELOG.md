@@ -3,6 +3,7 @@
 ## 1.2
 - No more "built for an older version of Android" warning when installing
 - Clear steps for when Android says "App was denied access"
+- Starts watching again by itself if the phone closes the app
 - Update checks also work on busy shared networks
 
 ## 1.1
