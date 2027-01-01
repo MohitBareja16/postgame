@@ -37,6 +37,8 @@ const js = async (code) => { const d = await new Promise((r, e) => { waiting.set
 const text = () => js("document.querySelector('main').innerText");
 const shows = (t, s = 15) => until(`shows "${t}"`, s, async () => (await text()).includes(t));
 const tap = async (t) => { if (!(await js(`(()=>{const b=[...document.querySelectorAll('button')].find(b=>!b.disabled&&b.offsetParent&&b.innerText.includes(${JSON.stringify(t)}));b&&b.click();return !!b})()`))) throw new Error(`no button "${t}" in: ${await text()}`); };
+// Android only lets the app in front read what was copied. On a slow emulator something else can be in front for a moment.
+const inFront = () => until('app is in front', 60, async () => { const f = sh('dumpsys window | grep mCurrentFocus'); if (f.includes(APP)) return true; console.log(`note: in front is ${f}`); sh('input keyevent 4'); await sleep(1); sh(`am start -W -n ${APP}/.MainActivity`); await sleep(2); return false; });
 const open = async () => { sh(`am start -W -n ${APP}/.MainActivity`); await until('app opens', 40, async () => { await attach(); return (await text()).length > 10; }); };
 
 async function main() {
@@ -56,7 +58,7 @@ async function main() {
   await tap('Set it up'); await shows('Your chess.com username');
   await js("document.getElementById('name').value='pawnpusher'"); await tap('Continue'); await shows('Create your reviewer'); shot('2-key');
   await js("phone.copy('wrong')"); await tap('Paste key'); await shows("That isn't a Cloudflare key");
-  await js(`phone.copy('${KEY}')`); await tap('Paste key'); await shows('Where should cards go?', 90); shot('3-places');
+  await inFront(); await js(`phone.copy('${KEY}')`); await tap('Paste key'); await shows('Where should cards go?', 90); shot('3-places');
   ok(JSON.parse(await js('phone.state()')).cloudKey, 'the key is kept, encrypted');
   ok(!sh(`run-as ${APP} cat shared_prefs/postgame.xml`).includes(KEY), "and cannot be read from the app's files");
   await tap('Continue'); await shows('Let it notice'); await js("phone.open('usage')"); await sleep(3); ok(/settings/i.test(sh('dumpsys window | grep mCurrentFocus')), "the button opens Android's usage access page"); shot('4-usage'); sh('input keyevent 4');
