@@ -36,7 +36,7 @@ abstract class Follow {
                 JSONObject review = status.optJSONObject("reviewing");
                 if (review != null) {
                     int left = review.optInt("left");
-                    String detail = left <= 0 ? "" : left < 60 ? "About " + Math.max(5, (left + 4) / 5 * 5) + " seconds left" : "About " + (left + 30) / 60 + " min left";
+                    String detail = left <= 0 ? "" : left < 60 ? "About " + Math.max(5, (left + 4) / 5 * 5) + " s left" : "About " + (left + 30) / 60 + " min left";
                     show(Notices.working(context, "Reviewing your game vs " + review.optString("opponent"), detail, review.optInt("done")));
                 } else if (status.optBoolean("looking")) {
                     show(Notices.working(context, "Finding your game", "", -1));

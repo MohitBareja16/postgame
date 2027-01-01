@@ -72,7 +72,7 @@ function when(ms) {
   return days === 0 ? clock : days === 1 ? 'yesterday at ' + clock : 'on ' + d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 }
 var old = function () { return S.linked && S.status.version && S.status.version < S.botVersion; };
-function timeLeft(s) { return s < 60 ? 'About ' + Math.max(5, Math.ceil(s / 5) * 5) + ' seconds left' : 'About ' + Math.round(s / 60) + ' min left'; }
+function timeLeft(s) { return s < 60 ? 'About ' + Math.max(5, Math.ceil(s / 5) * 5) + ' s left' : 'About ' + Math.round(s / 60) + ' min left'; }
 function cards() { return S.status.cards || []; }
 
 // ----- moving around -----

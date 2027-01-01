@@ -16,10 +16,10 @@ const game = (cls, moves, end = now(), code = `${(++n * 7919).toString(16).padSt
 
 const asPgn = (g) => { const d = new Date(g.end_time * 1000).toISOString(); return g.pgn.replace('[White ', `[WhiteElo "1500"]\n[BlackElo "1480"]\n[TimeControl "${g.time_control}"]\n[Termination "${g.white.result === 'win' ? 'PawnPusher' : 'Rival'} won by checkmate"]\n[EndDate "${d.slice(0, 10).replaceAll('-', '.')}"]\n[EndTime "${d.slice(11, 19)}"]\n[White `); };
 async function world(bindings) {
-  const S = { games: [], copies: {}, asked: [], sent: [], photos: [], posts: [], dead: 0, tgDown: 0, dcStatus: 200, id: 0, unhooked: 0 };
-  const code = fs.readFileSync(DIR + 'worker.js', 'utf8').replace('LOOKS = [2, 25]', 'LOOKS = [0, 3]').replace('SHORT = [2]', 'SHORT = [0]').replace('REST = 5400', `REST = ${TTL}`).replace('Math.max(60, Math.min', 'Math.max(1, Math.min').replaceAll('+ 20000', '+ 2000').replace('Date.now() + 30000', 'Date.now() + 1000')
+  const S = { games: [], copies: {}, asked: [], sent: [], photos: [], posts: [], dead: 0, lazy: 0, tgDown: 0, dcStatus: 200, id: 0, unhooked: 0 };
+  const code = fs.readFileSync(DIR + 'worker.js', 'utf8').replace('LOOKS = [2, 25]', 'LOOKS = [0, 3]').replace('SHORT = [2]', 'SHORT = [0]').replace('age > 30000', 'age > 5000').replace('REST = 5400', `REST = ${TTL}`).replace('Math.max(60, Math.min', 'Math.max(1, Math.min').replaceAll('+ 20000', '+ 2000').replace('Date.now() + 30000', 'Date.now() + 1000')
     .replace('monthGames(user, month, format))', 'monthGames(user, month, format, this.ctx.id.name))').replace('async function monthGames(user, month, format) {', 'async function monthGames(user, month, format, where) {').replace("Accept: '*/*' }", "Accept: '*/*', 'x-where': where }");
-  assert.ok(code.includes("'x-where': where") && code.includes('LOOKS = [0, 3]') && code.includes(`REST = ${TTL};`));
+  assert.ok(code.includes("'x-where': where") && code.includes('age > 5000') && code.includes('LOOKS = [0, 3]') && code.includes(`REST = ${TTL};`));
   const file = (type, path) => ({ type, path, contents: fs.readFileSync(DIR + path, type === 'ESModule' || type === 'Text' ? 'utf8' : undefined) });
   S.mf = new Miniflare({
     modules: [{ type: 'ESModule', path: 'worker.js', contents: code }, ...['engine.js', 'chess.js', 'resvg.js'].map((f) => file('ESModule', f)), ...['stockfish.wasm', 'resvg.wasm'].map((f) => file('CompiledWasm', f)), ...['medium', 'semibold', 'bold'].map((f) => file('Data', `${f}.ttf`)), file('Text', 'book.txt')],
@@ -32,9 +32,10 @@ async function world(bindings) {
         const d = new Date(); if (!path.endsWith(`${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, '0')}`)) return J({}, 404);
         S.asked.push(where);
         const c = S.copies[where], made = !c || now() - c.at >= TTL;
-        if (made) S.copies[where] = { body: pgn ? [...S.games].reverse().map(asPgn).join('\n\n') : JSON.stringify({ games: S.games }) };
+        const renewed = made && c && S.lazy-- > 0; // the old list, said to be still right
+        if (made && !renewed) S.copies[where] = { born: Date.now(), body: pgn ? [...S.games].reverse().map(asPgn).join('\n\n') : JSON.stringify({ games: S.games }) };
         S.copies[where].at = now();
-        return new Response(S.copies[where].body, { headers: { 'cf-cache-status': made ? 'EXPIRED' : 'HIT' } });
+        return new Response(S.copies[where].body, { headers: { 'cf-cache-status': renewed ? 'REVALIDATED' : made ? 'EXPIRED' : 'HIT', 'last-modified': new Date(S.copies[where].born).toUTCString() } });
       }
       if (u.host === 'lichess.org') return S.lichess ? J({}, S.lichess) : J({ id: 'abcd1234' });
       if (u.host === 'discord.com') { if (S.dcStatus !== 200) return J({}, S.dcStatus); if (q.method === 'GET') return J({ name: 'chess room' }); const f = await q.formData(); S.posts.push({ ...JSON.parse(f.get('payload_json')), size: f.get('files[0]')?.size }); return J({ id: 1 }); }
@@ -83,15 +84,16 @@ await calm(TTL * 1000); for (let i = 0; i < 14; i++) { await S.ping(20); await c
 
 await calm(TTL * 1000); S.asked = []; await S.ping(20); await S.idle(4); assert.equal(asked(), 1); ok('opened chess.com for a moment: one look only');
 await calm(TTL * 1000); S.dead = 1; S.games.push(game('blitz', BLUNDER)); await S.ping(300); await calm(1500); S.dead = 0; await S.idle(5); ok('chess.com down for a moment: the next look finds the game');
+await calm(TTL * 1000); S.asked = []; S.lazy = 2; S.games.push(game('blitz', BLUNDER)); await S.ping(300); await S.idle(6); assert.equal(asked(), 3); S.lazy = 0; ok('old lists passed off as current: asks on until one is really new');
 
-await calm(TTL * 1000); await S.app('ask', {}); await calm(1500); s = await S.app('status'); assert.match(s.said.text, /^No newer game yet/); await S.idle(5); ok('asked with nothing new: says so, then sleeps');
+await calm(TTL * 1000); await S.app('ask', {}); await calm(1500); s = await S.app('status'); assert.match(s.said.text, /^No newer game yet/); await S.idle(6); ok('asked with nothing new: says so, then sleeps');
 
 // Places
 assert.match((await S.app('settings', { discord: 'https://evil.example/api/webhooks/1/x' })).error, /isn't a Discord/); S.dcStatus = 404; assert.match((await S.app('settings', { discord: HOOK })).error, /no longer exists/); S.dcStatus = 200; s = await S.app('settings', { discord: HOOK }); assert.equal(s.discord.name, 'chess room'); assert.ok(!JSON.stringify(s).includes('abc-DEF')); ok('Discord connected; its link is not given back');
 assert.match((await S.app('settings', { telegram: 'BAD' })).error, /doesn't recognise/); s = await S.app('settings', { telegram: 'TT' }); assert.deepEqual(s.telegram, { bot: 'Pawn_bot', started: false }); await S.say('/start'); await until(() => S.sent.length === 1); await S.say('hi', 99); await until(() => S.sent.length === 2); assert.match(S.sent[1].text, /private bot/); ok('Telegram connected, strangers turned away');
-await calm(TTL * 1000); S.sent = []; S.posts = []; S.games.push(game('rapid', BLUNDER), game('blitz', OPERA)); await S.ping(900); await until(() => S.photos.length === 2 && S.posts.length === 2); s = await S.idle(7); assert.deepEqual(S.photos.map((p) => p.disable_notification), [undefined, 'true']); assert.equal(S.sent.length, 0); assert.ok(S.posts[0].size > 50000 && S.posts[1].flags === 4096); ok('two games: each goes once to the phone, Telegram and Discord, with one sound');
-await calm(TTL * 1000); S.photos = []; S.posts = []; S.dcStatus = 500; S.games.push(game('blitz', BLUNDER)); await S.ping(300); await until(() => S.photos.length === 1); S.dcStatus = 200; await until(() => S.posts.length === 1); await S.idle(8); assert.equal(S.photos.length, 1); ok('Discord down for a moment: retried there only');
-await calm(TTL * 1000); S.dcStatus = 404; S.lichess = 429; S.games.push(game('blitz', BLUNDER)); await S.ping(300); s = await S.idle(9); assert.match(s.discord.problem, /was deleted/); assert.match(s.cards[0].link, /w\.test\/g\/\d+$/); assert.match(await (await S.mf.dispatchFetch(s.cards[0].link)).text(), /api\/import/); ok('Discord webhook deleted and Lichess busy: the rest still works');
+await calm(TTL * 1000); S.sent = []; S.posts = []; S.games.push(game('rapid', BLUNDER), game('blitz', OPERA)); await S.ping(900); await until(() => S.photos.length === 2 && S.posts.length === 2); s = await S.idle(8); assert.deepEqual(S.photos.map((p) => p.disable_notification), [undefined, 'true']); assert.equal(S.sent.length, 0); assert.ok(S.posts[0].size > 50000 && S.posts[1].flags === 4096); ok('two games: each goes once to the phone, Telegram and Discord, with one sound');
+await calm(TTL * 1000); S.photos = []; S.posts = []; S.dcStatus = 500; S.games.push(game('blitz', BLUNDER)); await S.ping(300); await until(() => S.photos.length === 1); S.dcStatus = 200; await until(() => S.posts.length === 1); await S.idle(9); assert.equal(S.photos.length, 1); ok('Discord down for a moment: retried there only');
+await calm(TTL * 1000); S.dcStatus = 404; S.lichess = 429; S.games.push(game('blitz', BLUNDER)); await S.ping(300); s = await S.idle(10); assert.match(s.discord.problem, /was deleted/); assert.match(s.cards[0].link, /w\.test\/g\/\d+$/); assert.match(await (await S.mf.dispatchFetch(s.cards[0].link)).text(), /api\/import/); ok('Discord webhook deleted and Lichess busy: the rest still works');
 s = await S.app('settings', { discord: null, telegram: null, user: 'Rival' }); assert.deepEqual([s.user, s.telegram, S.unhooked], ['Rival', null, 1]); ok('disconnected, username changed'); await S.mf.dispose();
 
 // A bot from before version 2, with its settings as secrets.

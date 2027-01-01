@@ -27,8 +27,8 @@ import bookText from './book.txt';
 // that list in each part of the world. A copy that is asked for again and again goes on being
 // handed out for hours; one that has been left alone is made anew at the next request. So the bot
 // has a Scout in each part of the world, and never asks one that hasn't rested. The list comes in
-// two formats with separate copies, which doubles the number of sources. The cf-cache-status
-// header says whether a list was made for this request.
+// two formats with separate copies, which doubles the number of sources. A list is new if
+// cf-cache-status says it isn't a copy and Last-Modified is now: an old list can be "revalidated".
 //
 // The Scouts also share the analysis, so that a game takes seconds instead of a minute.
 //
@@ -853,7 +853,8 @@ async function monthGames(user, month, format) {
   });
   if (r.status === 404) return { games: [], fresh: true };
   if (!r.ok) throw new Error(`chess.com answered HTTP ${r.status}. Try again in a minute.`);
-  const fresh = !['HIT', 'STALE', 'UPDATING'].includes(r.headers.get('cf-cache-status'));
+  const age = Date.now() - Date.parse(r.headers.get('last-modified')); // NaN if it isn't said
+  const fresh = !['HIT', 'STALE', 'UPDATING'].includes(r.headers.get('cf-cache-status')) && !(age > 30000);
   const text = await r.text();
   return { games: format ? pgnGames(text) : newestGames(text), fresh };
 }

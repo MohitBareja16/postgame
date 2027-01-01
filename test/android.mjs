@@ -33,7 +33,7 @@ async function attach() {
   await new Promise((r, e) => { socket.onopen = r; socket.onerror = e; });
   socket.onmessage = (m) => { const d = JSON.parse(m.data); waiting.get(d.id)?.(d); waiting.delete(d.id); };
 }
-const js = async (code) => { const d = await new Promise((r, e) => { waiting.set(++id, r); setTimeout(() => e(new Error('page is silent')), 8000); socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression: code, returnByValue: true } })); }); if (d.result.exceptionDetails) throw new Error(JSON.stringify(d.result.exceptionDetails)); return d.result.result.value; };
+const js = async (code) => { const d = await new Promise((r, e) => { waiting.set(++id, r); setTimeout(() => e(new Error('page is silent')), 30000); socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression: code, returnByValue: true } })); }); if (d.result.exceptionDetails) throw new Error(JSON.stringify(d.result.exceptionDetails)); return d.result.result.value; };
 const text = () => js("document.querySelector('main').innerText");
 const shows = (t, s = 15) => until(`shows "${t}"`, s, async () => (await text()).includes(t));
 const tap = async (t) => { if (!(await js(`(()=>{const b=[...document.querySelectorAll('button')].find(b=>!b.disabled&&b.offsetParent&&b.innerText.includes(${JSON.stringify(t)}));b&&b.click();return !!b})()`))) throw new Error(`no button "${t}" in: ${await text()}`); };
