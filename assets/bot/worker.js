@@ -185,7 +185,8 @@ export class Coach extends DurableObject {
     const c = this.config();
     const queue = this.read('queue', []);
     const job = queue[0];
-    const next = this.read('asked') || job ? Date.now() : this.read('looks', [])[0];
+    const seeking = Date.now() - this.read('seeking', 0) < 60000; // looking at this very moment
+    const next = this.read('asked') || job || seeking ? Date.now() : this.read('looks', [])[0];
     const total = job?.moves ? job.moves.length + 1 : 60;
     const done = job?.evals ? job.evals.filter(Boolean).length : 0;
     let bot = c.telegram?.bot;
@@ -292,6 +293,7 @@ export class Coach extends DurableObject {
     if (asked || due) {
       this.write('asked', false);
       this.write('looks', looks.filter((t) => t > Date.now()));
+      this.write('seeking', Date.now());
       try {
         await this.look(asked);
       } catch (err) {
@@ -299,6 +301,7 @@ export class Coach extends DurableObject {
         if (asked) await this.note(`<b>That didn't work</b>\n${escape(err.message)}`).catch(console.error);
       }
     }
+    this.write('seeking', 0);
     try {
       await this.work();
       this.write('retryAt', 0);
