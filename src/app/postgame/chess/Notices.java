@@ -1,6 +1,7 @@
 package app.postgame.chess;
 
 import android.app.Notification;
+import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
@@ -79,15 +80,8 @@ final class Notices {
         return (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
     }
 
-    /** Channels came with Android 8; they are reached by name because the build tools know Android 6. */
     private static Notification.Builder builder(Context context, String channel, String name, int importance) {
-        try {
-            Class<?> type = Class.forName("android.app.NotificationChannel");
-            Object made = type.getConstructor(String.class, CharSequence.class, int.class).newInstance(channel, name, importance);
-            NotificationManager.class.getMethod("createNotificationChannel", type).invoke(manager(context), made);
-            return Notification.Builder.class.getConstructor(Context.class, String.class).newInstance(context, channel).setSmallIcon(R.drawable.status).setColor(0xFF1F7A54);
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        }
+        manager(context).createNotificationChannel(new NotificationChannel(channel, name, importance));
+        return new Notification.Builder(context, channel).setSmallIcon(R.drawable.status).setColor(0xFF1F7A54);
     }
 }

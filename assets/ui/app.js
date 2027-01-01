@@ -161,6 +161,15 @@ function places() {
   </ul>`;
 }
 
+// What to do when Android says "App was denied access" or "Restricted setting".
+function unblock() {
+  return html`<ol class="todo small">
+    <li>Try the switch. Android says <b>App was denied access</b>. Tap <b>Close</b>, then come back here.<br><button class="btn slim" data-open="usage">Open usage access</button></li>
+    <li>In app info, tap <b>⋮</b> at the top right, then <b>Allow restricted settings</b>.<br><button class="btn slim" data-open="info">Open app info</button></li>
+    <li>Try the switch again. Now it stays on.<br><button class="btn tint slim" data-open="usage">Open usage access</button></li>
+  </ol><p>No ⋮? It only appears after step 1. On some phones the choice is at the bottom of app info.</p>`;
+}
+
 // ----- pages -----
 
 var PAGES = {
@@ -232,8 +241,9 @@ var PAGES = {
     var tick = html`<i class="tick" style="font-style:normal">On</i>`;
     return html`${top(setup ? 'Let it notice when you leave' : 'Permissions')}
       <ul class="list">
-        <li class="need"><div><h2>Usage access</h2>${S.usage ? tick : ''}</div>${S.usage ? '' : html`<p>Find Postgame in the list and switch it on. The app only looks for chess.com opening and closing.</p><button class="btn slim" data-open="usage">Open usage access</button>
-          ${S.sdk >= 33 ? html`<details><summary>The switch is grey or blocked</summary><ol><li>Try the switch once, so Android shows its warning.</li><li>Open app info, tap <b>⋮</b> at the top right, then <b>Allow restricted settings</b>.</li><li>Come back and try the switch again.</li></ol><button class="btn tint slim" data-open="info">Open app info</button></details>` : ''}`}</li>
+        <li class="need"><div><h2>Usage access</h2>${S.usage ? tick : ''}</div>${S.usage ? '' : html`${S.fromFile ? html`<p>The app only looks for chess.com opening and closing. Android blocks this switch for apps from outside the Play Store, so allow it once:</p>${unblock()}`
+          : html`<p>Find Postgame in the list and switch it on. The app only looks for chess.com opening and closing.</p><button class="btn slim" data-open="usage">Open usage access</button>
+          ${S.sdk >= 33 ? html`<details><summary>It says "App was denied access"</summary>${unblock()}</details>` : ''}`}`}</li>
         ${S.status.phone ? html`<li class="need"><div><h2>Notifications</h2>${S.notifications ? tick : ''}</div>${S.notifications ? '' : html`<p>So new cards can appear on this phone.</p><button class="btn slim" data-open="notifications">Allow notifications</button>`}</li>` : ''}
         <li class="need"><div><h2>Run in the background</h2>${S.battery ? tick : ''}</div>${S.battery ? '' : html`<p>Stops Android from closing Postgame by itself.</p><button class="btn slim" data-open="battery">Allow</button>`}${maker ? html`<p>${maker[1]}</p><button class="btn tint slim" data-open="info">Open app info</button>` : ''}</li>
       </ul>

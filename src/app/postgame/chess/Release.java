@@ -8,6 +8,7 @@ import org.json.JSONObject;
 public class Release {
     public static final String REPO = "MohitBareja16/postgame";
     public static final String LATEST = "https://api.github.com/repos/" + REPO + "/releases/latest";
+    public static final String PAGE = "https://github.com/" + REPO + "/releases/latest";
     static final String FILES = "https://github.com/" + REPO + "/releases/download/";
 
     /** Returns { version, notes, url, size, sha256 } if the release is newer than `current` and has the app in it, else null. */
@@ -29,6 +30,13 @@ public class Release {
                 .put("sha256", digest.startsWith("sha256:") ? digest.substring(7) : "");
         }
         return null;
+    }
+
+    /** The same from the address that GitHub's "latest release" page leads to, which ends in the version. */
+    public static JSONObject newerPage(String address, String current) throws JSONException {
+        String version = address == null ? "" : address.replaceFirst("^.*/releases/tag/v", "");
+        if (!version.matches("\\d+(\\.\\d+)*") || compare(version, current) <= 0) return null;
+        return new JSONObject().put("version", version).put("notes", "").put("url", FILES + "v" + version + "/Postgame.apk").put("size", 0).put("sha256", "");
     }
 
     static int compare(String a, String b) {

@@ -114,6 +114,9 @@ button.row:active{background:var(--tint)}
 .todo>li::before{content:counter(n);position:absolute;left:0;top:-4px;width:34px;height:34px;border-radius:10px;background:var(--black);color:var(--blackInk);font-weight:650;line-height:34px;text-align:center}
 .todo>li:nth-child(even)::before{background:var(--white);color:var(--whiteInk)}
 .todo .btn{margin-top:12px}
+.todo.small{font-size:inherit;margin-top:16px}
+.todo.small>li{padding-bottom:18px}
+.need .todo .btn{margin-top:10px}
 .copy{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;min-height:54px;margin-top:10px;padding:10px 18px;border-radius:18px;background:var(--top)}
 .copy b{overflow-wrap:anywhere}
 .copy span{flex:none;color:var(--go);font-weight:650;font-size:15px}

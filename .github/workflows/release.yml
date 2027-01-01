@@ -18,7 +18,6 @@ jobs:
           awk -v v="## $VERSION" '$0==v{on=1;next} /^## /{on=0} on' CHANGELOG.md > notes.md
           grep -q . notes.md || { echo "::error::CHANGELOG.md has nothing under ## $VERSION."; exit 1; }
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-      - run: sudo apt-get update -q && sudo apt-get install -yq aapt apksigner zipalign dalvik-exchange android-sdk-platform-23
       - name: Build and sign
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -27,5 +26,5 @@ jobs:
           [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYPASS" ] || { echo "::error::Add the KEYSTORE_BASE64 and KEYPASS secrets first. See the README."; exit 1; }
           echo "$KEYSTORE_BASE64" | base64 -di > "$RUNNER_TEMP/postgame.keystore"
           KEYSTORE="$RUNNER_TEMP/postgame.keystore" ./build.sh
-          apksigner verify --print-certs Postgame.apk | grep -q "$(cat signing-certificate.txt)" || { echo "::error::Signed with a different key, so nobody could install it as an update."; exit 1; }
+          "$(ls -d "$ANDROID_HOME"/build-tools/36.* | sort -V | tail -1)/apksigner" verify --print-certs Postgame.apk | grep -q "$(cat signing-certificate.txt)" || { echo "::error::Signed with a different key, so nobody could install it as an update."; exit 1; }
       - run: gh release create "v$VERSION" Postgame.apk --target "$GITHUB_SHA" --title "Postgame $VERSION" --notes-file notes.md

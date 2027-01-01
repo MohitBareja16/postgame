@@ -6,6 +6,7 @@
     <item name="android:statusBarColor">@color/page</item>
     <item name="android:windowLightStatusBar">true</item>
     <item name="android:navigationBarColor">@color/page</item>
+    <item name="android:windowLightNavigationBar">true</item>
     <item name="android:windowBackground">@color/page</item>
     <item name="android:colorAccent">#1F7A54</item>
   </style>

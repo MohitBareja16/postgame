@@ -50,8 +50,18 @@ final class Updater {
         if (Math.abs(now - store.getLong(Store.CHECKED, 0)) < every) return true;
         try {
             Http.Reply r = Http.get(Release.LATEST, null);
-            if (r.status != 200 && r.status != 404) return false;
-            JSONObject update = r.status == 404 ? null : Release.newer(r.text, installed(context));
+            JSONObject update;
+            if (r.status == 200) {
+                update = Release.newer(r.text, installed(context));
+            } else if (r.status == 403 || r.status == 429) {
+                // GitHub answers a limited number of these per connection, and phones on one network share it.
+                // The release page has no such limit, but only tells the version.
+                update = Release.newerPage(Http.redirect(Release.PAGE), installed(context));
+            } else if (r.status == 404) {
+                update = null;
+            } else {
+                return false;
+            }
             store.edit().putLong(Store.CHECKED, now).putString(Store.UPDATE, update == null ? "" : update.toString()).apply();
             return true;
         } catch (IOException | JSONException e) {
@@ -77,18 +87,12 @@ final class Updater {
         try {
             PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
             params.setAppPackageName(context.getPackageName());
-            if (Build.VERSION.SDK_INT >= 31) {
-                try { // Android may then update without asking again
-                    PackageInstaller.SessionParams.class.getMethod("setRequireUserAction", int.class).invoke(params, 2);
-                } catch (ReflectiveOperationException e) {
-                    // It asks instead.
-                }
-            }
+            if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED); // Android may still ask
             id = installer.createSession(params);
             PackageInstaller.Session session = installer.openSession(id);
             try {
                 download(update, session, progress);
-                int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? 1 << 25 : 0); // Android adds the result to it
+                int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0); // Android adds the result to it
                 session.commit(PendingIntent.getBroadcast(context, id, new Intent(context, InstallReceiver.class), flags).getIntentSender());
             } finally {
                 session.close();

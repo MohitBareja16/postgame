@@ -64,9 +64,9 @@ public class WatchService extends Service {
             if (!ready) {
                 context.stopService(intent);
             } else {
-                Context.class.getMethod("startForegroundService", Intent.class).invoke(context, intent);
+                context.startForegroundService(intent);
             }
-        } catch (Exception e) {
+        } catch (RuntimeException e) { // Android sometimes refuses in the background; opening the app starts it
             Log.w(TAG, "could not start", e);
         }
     }

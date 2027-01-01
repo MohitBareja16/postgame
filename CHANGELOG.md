@@ -1,5 +1,10 @@
 # Changes
 
+## 1.2
+- No more "built for an older version of Android" warning when installing
+- Clear steps for when Android says "App was denied access"
+- Update checks also work on busy shared networks
+
 ## 1.1
 - New design with dark mode
 - Cards can go to this phone, Telegram, Discord, or all three

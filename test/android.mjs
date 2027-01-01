@@ -18,6 +18,12 @@ const serving = () => /ServiceRecord\{[^}]*WatchService/.test(services());
 const home = () => sh('input keyevent 3');
 const chess = () => sh('am start -W -n com.chess/.Board');
 
+// Android's own screens.
+const screen = () => { sh('uiautomator dump /sdcard/ui.xml'); return sh('cat /sdcard/ui.xml'); };
+const press = (pattern) => { const b = screen().match(new RegExp(`<node[^>]*(?:text|content-desc)="(?:${pattern})"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`)); if (!b) return false; sh(`input tap ${(+b[1] + +b[3]) / 2} ${(+b[2] + +b[4]) / 2}`); return true; };
+const allowed = () => /GET_USAGE_STATS: allow/.test(sh(`appops get ${APP} GET_USAGE_STATS`));
+const toggle = async () => { await js("phone.open('usage')"); await sleep(4); if (!press('Permit usage access|Permit access to app usage data|Permit.*')) { press('Postgame'); await sleep(2); press('Permit.*'); } await sleep(3); };
+
 // The app's page, through the WebView's debugging port.
 let socket, id = 0; const waiting = new Map();
 async function attach() {
@@ -37,7 +43,12 @@ async function main() {
   console.log(`Android API ${API}, WebView ${sh("dumpsys webviewupdate | grep 'Current WebView'")}`);
   sh('settings put global window_animation_scale 0; settings put global hide_error_dialogs 1; input keyevent 82'); // slow emulators show "isn't responding" pop-ups for other apps
   await control('looks=15,60'); await control('played=1');
-  adb('install', '-r', `${APKS}/chess.apk`); adb('install', '-r', `${APKS}/app.apk`);
+  adb('install', '-r', `${APKS}/chess.apk`);
+  if (API >= 33) { // the way a file manager installs it, which is what makes Android block the usage access switch
+    adb('push', `${APKS}/app.apk`, '/data/local/tmp/app.apk');
+    console.log(sh('pm install --package-source 3 /data/local/tmp/app.apk'));
+  }
+  if (!sh(`pm path ${APP}`)) adb('install', '-r', `${APKS}/app.apk`);
 
   await open(); await shows('A review after every game'); shot('1-welcome');
   await tap('Set it up'); await shows('Your chess.com username');
@@ -47,10 +58,20 @@ async function main() {
   ok(JSON.parse(await js('phone.state()')).cloudKey, 'the key is kept, encrypted');
   ok(!sh(`run-as ${APP} cat shared_prefs/postgame.xml`).includes(KEY), "and cannot be read from the app's files");
   await tap('Continue'); await shows('Let it notice'); await js("phone.open('usage')"); await sleep(3); ok(/settings/i.test(sh('dumpsys window | grep mCurrentFocus')), "the button opens Android's usage access page"); shot('4-usage'); sh('input keyevent 4');
+  if (JSON.parse(await js('phone.state()')).fromFile) {
+    ok((await text()).includes('Android blocks this switch'), 'installed from a file: the app explains the blocked switch'); shot('4-guide');
+    await open(); await toggle(); shot('4-blocked');
+    if (/denied access|[Rr]estricted setting/.test(screen())) {
+      ok(!allowed(), 'Android blocks the switch'); press('Close|OK'); await sleep(1);
+      await open(); await js("phone.open('info')"); await sleep(3); ok(press('More options|More'), 'app info has a menu'); await sleep(2); shot('4-menu'); ok(press('Allow restricted settings'), 'with "Allow restricted settings"'); await sleep(3); shot('4-allowed');
+      await open(); await toggle(); ok(allowed(), 'after that the switch stays on'); await open(); await shows('Finish');
+    } else console.log(`note: this Android did not block the switch (${allowed() ? 'on' : 'off'})`);
+  } else console.log('note: not seen as installed from a file');
   sh(`appops set ${APP} GET_USAGE_STATS allow`); if (API >= 33) sh(`pm grant ${APP} android.permission.POST_NOTIFICATIONS`); sh(`dumpsys deviceidle whitelist +${APP}`);
   await open(); await shows('Finish'); await tap('Finish'); await shows('Waiting for your next game'); ok(serving(), 'watching');
   await tap('Review my last game'); await shows('Won by checkmate', 150); await sleep(1); shot('5-home');
   await js("go('game', JSON.parse(phone.state()).status.cards[0].id)"); await until('card picture shown', 20, () => js("document.getElementById('picture').naturalWidth===1080")); await sleep(1); shot('6-game');
+  sh('input keyevent 4'); await sleep(1); ok((await text()).startsWith('Postgame'), 'back goes to the previous page');
 
   let pings = (await control()).pings;
   chess(); await sleep(6); await control('played=1'); await sleep(14); ok((await control()).pings === pings, 'still in chess.com: quiet'); home();

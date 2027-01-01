@@ -30,11 +30,11 @@ P
 NOW=$(sed -n 's/.*versionName="\([^"]*\)".*/\1/p' AndroidManifest.xml)
 pack a "$NOW" app.apk 1000
 pack b 99.0 Postgame.apk 2000
-JAR=/usr/lib/android-sdk/platforms/android-23/android.jar; C=$OUT/chess; mkdir -p "$C/classes"
-javac -nowarn -Xlint:-options -source 8 -target 8 -bootclasspath $JAR -d "$C/classes" test/fakechess/src/com/chess/Board.java
-dalvik-exchange --dex --min-sdk-version=26 --output="$C/classes.dex" "$C/classes"
-aapt package -f -M test/fakechess/AndroidManifest.xml -I $JAR -F "$C/raw.apk"
-(cd "$C" && aapt add raw.apk classes.dex > /dev/null)
-zipalign -f 4 "$C/raw.apk" "$C/aligned.apk"
-apksigner sign --ks "$KEYSTORE" --ks-pass env:KEYPASS --ks-key-alias postgame --min-sdk-version 26 --out "$OUT/chess.apk" "$C/aligned.apk"
+JAR=$ANDROID_HOME/platforms/android-36/android.jar; TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/36.* | sort -V | tail -1); C=$OUT/chess; mkdir -p "$C/classes" "$C/dex"
+javac -nowarn -Xlint:-options -source 8 -target 8 -bootclasspath "$JAR" -d "$C/classes" test/fakechess/src/com/chess/Board.java
+"$TOOLS/d8" --min-api 26 --lib "$JAR" --output "$C/dex" "$C/classes/com/chess/Board.class"
+"$TOOLS/aapt2" link -I "$JAR" --manifest test/fakechess/AndroidManifest.xml -o "$C/raw.apk"
+(cd "$C/dex" && zip -qX ../raw.apk classes.dex)
+"$TOOLS/zipalign" -f 4 "$C/raw.apk" "$C/aligned.apk"
+"$TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-pass env:KEYPASS --ks-key-alias postgame --min-sdk-version 26 --out "$OUT/chess.apk" "$C/aligned.apk"
 ls -l "$OUT"/*.apk

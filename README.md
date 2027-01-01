@@ -15,7 +15,13 @@ Open the app and follow its four steps:
 3. Choose where cards go: your phone, Telegram, Discord, or several of them.
 4. Allow usage access, so the app can tell when chess.com closes.
 
-If Android blocks the usage access switch, open Postgame's app info, tap ⋮, then **Allow restricted settings**.
+### If Android says "App was denied access"
+Android does this for every app installed from a file. Allow it once:
+
+1. Tap **Close**.
+2. Open Settings, Apps, Postgame, tap **⋮** at the top right, then **Allow restricted settings**.
+   The choice only appears after Android has blocked the switch once.
+3. Turn on usage access again.
 
 ## Power use
 The app checks which app is open every 15 seconds while the screen is on, and does nothing while it is off.

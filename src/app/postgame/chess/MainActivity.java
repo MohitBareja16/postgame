@@ -1,6 +1,7 @@
 package app.postgame.chess;
 
 import android.annotation.SuppressLint;
+import android.annotation.TargetApi;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
@@ -8,13 +9,17 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.view.View;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
@@ -22,7 +27,10 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
@@ -48,7 +56,6 @@ public class MainActivity extends Activity {
         if (saved == null) take(getIntent());
         web = new WebView(this);
         web.setBackgroundColor(dark() ? 0xFF12181B : 0xFFF1F4F2);
-        if (!dark()) web.setSystemUiVisibility(0x10 | 0x2000); // dark icons in the bars
         web.getSettings().setJavaScriptEnabled(true);
         web.setWebViewClient(new WebViewClient() {
             // Only the pages inside the app are ever shown here.
@@ -59,8 +66,32 @@ public class MainActivity extends Activity {
             }
         });
         web.addJavascriptInterface(new Phone(), "phone");
-        setContentView(web);
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(dark() ? 0xFF12181B : 0xFFF1F4F2);
+        frame.addView(web);
+        if (Build.VERSION.SDK_INT >= 35) fit(frame);
+        setContentView(frame);
+        if (Build.VERSION.SDK_INT >= 33) listenForBack();
         web.loadUrl("file:///android_asset/ui/index.html");
+    }
+
+    /** From Android 15 on, apps are drawn behind the bars and the keyboard, so leave room for them. */
+    @TargetApi(35)
+    private static void fit(View frame) {
+        frame.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override public WindowInsets onApplyWindowInsets(View view, WindowInsets insets) {
+                Insets room = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                view.setPadding(room.left, room.top, room.right, room.bottom);
+                return WindowInsets.CONSUMED;
+            }
+        });
+    }
+
+    @TargetApi(33)
+    private void listenForBack() {
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, new OnBackInvokedCallback() {
+            @Override public void onBackInvoked() { back(); }
+        });
     }
 
     /** Card pictures come from the phone's own files. Anything else is refused. */
@@ -120,7 +151,11 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    public void onBackPressed() {
+    public void onBackPressed() { // before Android 13
+        back();
+    }
+
+    private void back() {
         web.evaluateJavascript("!!(window.goBack&&goBack())", new ValueCallback<String>() {
             @Override public void onReceiveValue(String handled) {
                 if (!"true".equals(handled)) moveTaskToBack(true);
@@ -184,10 +219,17 @@ public class MainActivity extends Activity {
 
     /** Whether Android lets this app install its own updates. */
     private boolean mayInstall() {
-        try { // Android 8 and later
-            return (Boolean) PackageManager.class.getMethod("canRequestPackageInstalls").invoke(getPackageManager());
-        } catch (ReflectiveOperationException e) {
-            return true;
+        return getPackageManager().canRequestPackageInstalls();
+    }
+
+    /** Installed from a file, in which case Android blocks the usage access switch until the person allows it. */
+    private boolean fromFile() {
+        if (Build.VERSION.SDK_INT < 33) return false;
+        try {
+            int source = getPackageManager().getInstallSourceInfo(getPackageName()).getPackageSource();
+            return source == PackageInstaller.PACKAGE_SOURCE_LOCAL_FILE || source == PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
         }
     }
 
@@ -227,6 +269,7 @@ public class MainActivity extends Activity {
                     .put("update", update)
                     .put("updateProblem", s.getString(Store.UPDATE_PROBLEM, ""))
                     .put("mayInstall", mayInstall())
+                    .put("fromFile", fromFile())
                     .put("dark", dark())
                     .put("sdk", Build.VERSION.SDK_INT)
                     .put("maker", Build.MANUFACTURER)

@@ -34,6 +34,8 @@ public class Tests {
     ok(Release.newer(rel.replace("github.com/MohitBareja16", "github.com/someone"), "1.9") == null, "file from another place: ignored");
     ok(Release.newer(rel.replace("Postgame.apk\",\"size", "Other.apk\",\"size"), "1.9") == null && Release.newer(rel.replace("v1.10\",\"body", "nightly\",\"body"), "1.9") == null, "release without the app, or with an odd name: ignored");
 
+    String page = "https://github.com/MohitBareja16/postgame/releases/tag/v1.10"; ok(Release.newerPage(page, "1.9").getString("url").equals(apk) && Release.newerPage(page, "1.10") == null && Release.newerPage(null, "1.9") == null && Release.newerPage("https://github.com/login", "1.9") == null, "version also read from the release page");
+
     final Setup s = new Setup(new Setup.Files() { public InputStream open(String f) throws IOException { return new FileInputStream("assets/bot/" + f); } });
     s.chess = H + "/chess/"; s.cloudflare = H + "/cf"; s.worker = H + "/w/%s/%s"; s.pause = 100; s.patience = 8000;
     ok(s.player(" @pawnpusher ").equals("PawnPusher"), "username tidied up");

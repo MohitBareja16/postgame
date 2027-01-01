@@ -34,6 +34,20 @@ public class Http {
         return send("GET", url, header, null, null);
     }
 
+    /** Where an address leads, without going there. */
+    public static String redirect(String url) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(20000);
+            c.setInstanceFollowRedirects(false);
+            c.getResponseCode();
+            return c.getHeaderField("Location");
+        } finally {
+            c.disconnect();
+        }
+    }
+
     public static Reply json(String method, String url, String[] header, String body) throws IOException {
         final byte[] bytes = body.getBytes("UTF-8");
         return send(method, url, header, "application/json", new Body() {
