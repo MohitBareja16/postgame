@@ -22,7 +22,12 @@ jobs:
     timeout-minutes: 50
     strategy:
       fail-fast: false
-      matrix: { api: [29, 34, 36] }
+      matrix:
+        include:
+          - { api: 29, image: google_apis }
+          - { api: 34, image: google_apis }
+          - { api: 36, image: google_apis }
+          - { api: '37.0', image: google_apis_ps16k }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -36,7 +41,7 @@ jobs:
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
-          target: google_apis
+          target: ${{ matrix.image }}
           arch: x86_64
           profile: pixel_6
           disable-animations: true
@@ -45,7 +50,7 @@ jobs:
       - name: Small screenshots (temporary)
         if: always()
         run: |
-          sudo apt-get install -yq imagemagick > /dev/null
+          sudo apt-get update -q > /dev/null; sudo apt-get install -yq imagemagick > /dev/null
           for f in build/shots/*.png; do echo "SHOT $(basename $f) $(convert $f -resize 360x -quality 60 jpg:- | base64 -w0)"; done
       - uses: actions/upload-artifact@v4
         if: always()
