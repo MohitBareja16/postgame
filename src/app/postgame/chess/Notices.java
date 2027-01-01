@@ -15,7 +15,7 @@ import org.json.JSONObject;
 
 /** Everything the app shows in Android's notification list. */
 final class Notices {
-    private static final int WATCHING = 1, UPDATE = 2, CARD = 3;
+    private static final int WATCHING = 1, UPDATE = 2, CARD = 3, BLIND = 4;
 
     private Notices() {}
 
@@ -57,6 +57,16 @@ final class Notices {
             .setContentText("Open the app to update.")
             .setAutoCancel(true)
             .setContentIntent(open(context, UPDATE, null))
+            .build());
+    }
+
+    /** Usage access is gone, for example because the phone dropped it. */
+    static void blind(Context context) {
+        manager(context).notify(BLIND, builder(context, "problems", "Problems", 3)
+            .setContentTitle("Postgame needs usage access again")
+            .setContentText("Without it, the app can't tell when you leave chess.com.")
+            .setAutoCancel(true)
+            .setContentIntent(open(context, BLIND, null))
             .build());
     }
 
