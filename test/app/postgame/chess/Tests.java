@@ -20,10 +20,10 @@ public class Tests {
     ok(!d.takeLeave(100000), "nothing has happened: no signal");
     d.event(true, 1000); ok(!d.takeLeave(600000), "playing for ten minutes: no signal");
     d.event(false, 601000); d.event(true, 601000); ok(!d.takeLeave(640000), "moving between chess.com screens: no signal");
-    d.event(false, 700000); ok(!d.takeLeave(703000), "just closed: waits"); d.event(true, 705000); ok(!d.takeLeave(720000), "came straight back: no signal");
-    d.event(false, 800000); ok(d.takeLeave(809000), "left: signal"); ok(!d.takeLeave(830000), "only once");
+    d.event(false, 700000); ok(!d.takeLeave(703000), "just closed: waits"); d.event(true, 703500); ok(!d.takeLeave(720000), "came straight back: no signal");
+    d.event(false, 800000); ok(d.takeLeave(804000), "left: signal"); ok(d.takeSeconds() == 795, "knows how long it was open"); ok(!d.takeLeave(830000), "only once");
     d.event(true, 705000); d.event(false, 800000); ok(!d.takeLeave(840000), "same events read again: still only once");
-    d.event(true, 900000); d.event(false, 950000); ok(d.takeLeave(960000), "next game: signal again");
+    d.event(true, 900000); d.event(false, 950000); ok(d.takeLeave(960000) && d.takeSeconds() == 50, "next game: signal again"); d.event(false, 970000); ok(d.takeSeconds() == -1, "not seen opening: says it doesn't know");
     LeaveDetector e = new LeaveDetector(); e.lastEvent = e.leftAt = 950000; e.handled = 950000; ok(!e.takeLeave(990000), "after a restart: no repeat");
     e.event(true, 1000000); e.event(false, 1100000); ok(!e.takeLeave(1100000 + 13 * 3600000L), "found half a day late: ignored");
 

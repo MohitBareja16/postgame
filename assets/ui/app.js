@@ -72,6 +72,7 @@ function when(ms) {
   return days === 0 ? clock : days === 1 ? 'yesterday at ' + clock : 'on ' + d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 }
 var old = function () { return S.linked && S.status.version && S.status.version < S.botVersion; };
+function timeLeft(s) { return s < 60 ? 'About ' + Math.max(5, Math.ceil(s / 5) * 5) + ' seconds left' : 'About ' + Math.round(s / 60) + ' min left'; }
 function cards() { return S.status.cards || []; }
 
 // ----- moving around -----
@@ -259,10 +260,10 @@ var PAGES = {
     if (st.telegram && !st.telegram.started) out.push(html`<div class="note warn"><h2>Press Start in Telegram</h2><p>@${st.telegram.bot} can't write to you yet.</p><button class="btn slim" data-open="bot:${st.telegram.bot}">Open bot</button></div>`);
     if (st.discord && st.discord.problem) out.push(html`<div class="note warn"><p>${st.discord.problem}</p><button class="btn slim" data-go="discord">Fix it</button></div>`);
     if (st.version > 1 && !st.phone && !st.telegram && !st.discord) out.push(html`<div class="note warn"><h2>Cards have nowhere to go</h2><button class="btn slim" data-go="places">Choose where</button></div>`);
-    if (r || st.asked) out.push(html`<div class="working" role="status"><b>${r ? 'Reviewing your game vs ' + r.opponent : 'Looking for your last game'}</b><div class="bar"><div style="width:${r ? Number(r.done) : 3}%"></div></div>${r && r.more ? html`<p class="soft small" style="margin-top:8px">${r.more === 1 ? '1 more game' : r.more + ' more games'} after this</p>` : ''}</div>`);
+    if (r || st.asked || st.looking) out.push(html`<div class="working" role="status"><b>${r ? 'Reviewing your game vs ' + r.opponent : 'Finding your game'}</b><div class="bar${r ? '' : ' search'}"><div style="width:${r ? Number(r.done) : 30}%"></div></div>${r && r.left ? html`<p class="soft small" style="margin-top:8px">${timeLeft(r.left)}</p>` : ''}${r && r.more ? html`<p class="soft small" style="margin-top:8px">${r.more === 1 ? '1 more game' : r.more + ' more games'} after this</p>` : ''}</div>`);
     else if (st.said && Date.now() - st.said.at < 36e5) out.push(html`<div class="working" role="status"><p>${st.said.text.replace(/\n/g, '. ')}</p></div>`);
     if (latest) out.push(html`<div class="head"><h2>Latest game</h2><span class="soft small">${when(latest.at * 1000).replace(/^on /, '')}</span></div>${game(latest, true)}`);
-    if (st.version > 1) out.push(html`<div class="stack"><button class="btn ${latest ? 'tint' : ''}" data-do="ask" ${raw(r || st.asked ? 'disabled' : '')}>${latest ? 'Check for a new game' : 'Review my last game'}</button></div>`);
+    if (st.version > 1) out.push(html`<div class="stack"><button class="btn ${latest ? 'tint' : ''}" data-do="ask" ${raw(r || st.asked || st.looking ? 'disabled' : '')}>${latest ? 'Check for a new game' : 'Review my last game'}</button></div>`);
     return html`${out}`;
   },
   games: function () {
@@ -439,7 +440,7 @@ function poll() {
     asking = false;
     refresh();
     var st = S.status, close = st.nextIn !== null && st.nextIn !== undefined && st.nextIn < 90;
-    soon(st.reviewing || st.asked ? 2000 : here === 'telegram' || here === 'places' ? 3000 : close ? 8000 : 60000);
+    soon(st.reviewing || st.asked || st.looking ? 1500 : here === 'telegram' || here === 'places' ? 3000 : close ? 8000 : 60000);
   });
 }
 window.resumed = function () {

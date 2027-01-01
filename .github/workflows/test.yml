@@ -7,7 +7,7 @@ permissions: { contents: read }
 jobs:
   logic:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -16,6 +16,7 @@ jobs:
       - run: npm install --prefix test --no-audit --no-fund
       - run: ./build.sh
       - run: ./test/run-java.sh
+      - run: node test/bot.mjs
       - run: pip install playwright && playwright install --with-deps chromium && python3 test/ui.py
   android:
     runs-on: ubuntu-24.04

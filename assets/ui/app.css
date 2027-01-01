@@ -61,7 +61,9 @@ p+p{margin-top:10px}
 .note.warn .btn{background:var(--warnInk);color:var(--warn)}
 .working{margin-top:12px;padding:16px 20px 18px;border-radius:24px;background:var(--top)}
 .bar{height:8px;margin-top:10px;border-radius:4px;background:var(--tint);overflow:hidden}
-.bar div{height:100%;min-width:8px;border-radius:4px;background:var(--go);transition:width .6s}
+.bar div{height:100%;min-width:8px;border-radius:4px;background:var(--go);transition:width .9s linear}
+.bar.search div{animation:search 1.4s ease-in-out infinite alternate}
+@keyframes search{from{transform:translateX(0)}to{transform:translateX(233%)}}
 
 /* game */
 .head{display:flex;justify-content:space-between;align-items:center;margin:28px 4px 12px}
@@ -149,4 +151,4 @@ body.tabbed #toast{bottom:104px}
 .welcome .game{pointer-events:none}
 @media (max-width:340px){:root{--big:26px}.power strong{font-size:38px}.side strong{font-size:44px}.welcome h1{font-size:32px}}
 @media (max-height:640px){.welcome h1{margin-top:20px;font-size:32px}}
-@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

@@ -19,7 +19,7 @@ async function boot(name) {
   const { meta, files } = S.scripts[name];
   if (S.mf) await S.mf.dispose();
   const kind = { 'application/javascript+module': 'ESModule', 'application/wasm': 'CompiledWasm', 'application/octet-stream': 'Data', 'text/plain': 'Text' };
-  const body = (f) => (f.type.includes('wasm') || f.type.includes('octet') ? f.data : f.name === 'worker.js' && S.looks ? String(f.data).replace('const LOOKS = [45, 240]', `const LOOKS = [${S.looks}]`) : String(f.data));
+  const body = (f) => (f.type.includes('wasm') || f.type.includes('octet') ? f.data : String(f.data));
   S.mf = new Miniflare({
     modules: [...files].sort((a, b) => (b.name === meta.main_module) - (a.name === meta.main_module)).map((f) => ({ type: kind[f.type], path: f.name, contents: body(f) })),
     compatibilityDate: meta.compatibility_date, bindings: Object.fromEntries(meta.bindings.filter((b) => b.text !== undefined).map((b) => [b.name, b.text])),

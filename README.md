@@ -24,7 +24,8 @@ Android does this for every app installed from a file. Allow it once:
 3. Turn on usage access again.
 
 ## Power use
-The app checks which app is open every 15 seconds while the screen is on, and does nothing while it is off.
+The app checks which app is open every 15 seconds while the screen is on (every 3 seconds while chess.com is open),
+and does nothing while it is off.
 Once an hour Android checks that the app is still running.
 The switch on the home screen stops it completely.
 

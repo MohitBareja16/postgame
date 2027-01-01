@@ -16,13 +16,18 @@ final class Signal {
 
     /** Returns false if it is worth trying again. */
     static boolean send(Context context) {
+        return send(context, -1);
+    }
+
+    /** The bot looks less often if chess.com was only open for a moment. */
+    static boolean send(Context context, long seconds) {
         SharedPreferences store = Store.of(context);
         String ping = store.getString(Store.PING, "");
         if (ping.isEmpty()) return true;
         String problem;
         boolean done = true;
         try {
-            int status = Http.get(ping, null).status;
+            int status = Http.get(seconds < 0 ? ping : ping + "?s=" + seconds, null).status;
             if (status == 200) {
                 problem = "";
             } else if (status == 403) {
@@ -38,8 +43,8 @@ final class Signal {
         SharedPreferences.Editor edit = store.edit().putString(Store.PROBLEM, problem);
         if (problem.isEmpty()) edit.putLong(Store.SENT, System.currentTimeMillis());
         edit.apply();
-        // The bot looks after 45 seconds and needs about a minute for a game.
-        if (problem.isEmpty() && store.getString(Store.STATUS, "").contains("\"phone\":true")) CardJob.schedule(context, 100);
+        // In case the phone stops this app before the card is there.
+        if (problem.isEmpty() && store.getString(Store.STATUS, "").contains("\"phone\":true")) CardJob.schedule(context, 150);
         return done;
     }
 

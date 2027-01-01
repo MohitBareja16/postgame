@@ -46,7 +46,7 @@ async function main() {
   // A fresh emulator can restart its own system once more after it says it has started.
   let steady = 0; await until('Android is ready', 400, async () => { const up = /package:/.test(sh('pm path android')) && /mCurrentFocus=Window/.test(sh('dumpsys window | grep mCurrentFocus')); steady = up ? steady + 1 : 0; await sleep(3); return steady >= 10; });
   sh('settings put global window_animation_scale 0; settings put global hide_error_dialogs 1; input keyevent 82'); // slow emulators show "isn't responding" pop-ups for other apps
-  await control('looks=15,60'); await control('played=1');
+  await control('played=1');
   adb('install', '-r', `${APKS}/chess.apk`);
   if (API >= 33) { // the way a file manager installs it, which is what makes Android block the usage access switch
     adb('push', `${APKS}/app.apk`, '/data/local/tmp/app.apk');
@@ -89,8 +89,12 @@ async function main() {
 
   let pings = (await control()).pings;
   chess(); await sleep(6); await control('played=1'); await sleep(14); ok((await control()).pings === pings, 'still in chess.com: quiet'); home();
-  await until('left chess.com: bot told', 45, async () => (await control()).pings === pings + 1);
-  await until('card arrives as a notification', 240, async () => { sh(`cmd jobscheduler run -f ${APP} 2`); await sleep(5); return /Won by checkmate vs quiet_bishop/.test(sh('dumpsys notification --noredact')); });
+  const left = Date.now(), notices = () => sh('dumpsys notification --noredact');
+  await until('left chess.com: bot told', 20, async () => (await control()).pings === pings + 1);
+  await until('notification: reviewing, with progress', 60, () => { const d = notices(); return /Reviewing your game vs quiet_bishop/.test(d) && /android.progress=Integer \((?!0\))\d+\)/.test(d); });
+  sh('cmd statusbar expand-notifications'); await sleep(1); shot('7-progress'); sh('cmd statusbar collapse');
+  await until('card arrives as a notification', 200, () => /Won by checkmate vs quiet_bishop/.test(notices())); console.log(`note: card ${Math.round((Date.now() - left) / 1000)} s after leaving (the engine is slow here)`);
+  await until('then ready for the next game', 20, () => /Ready for your next game/.test(notices()) && !/Reviewing your game/.test(notices()));
   sh('cmd statusbar expand-notifications'); await sleep(2); shot('7-notification'); sh('cmd statusbar collapse');
 
   chess(); await sleep(6); sh('input keyevent 223'); await until('screen switched off in chess.com: bot told', 45, async () => (await control()).pings === pings + 2); sh('input keyevent 224'); sh('input keyevent 82'); home();

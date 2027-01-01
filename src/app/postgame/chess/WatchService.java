@@ -1,6 +1,7 @@
 package app.postgame.chess;
 
 import android.app.AppOpsManager;
+import android.app.NotificationManager;
 import android.app.Service;
 import android.app.usage.UsageEvents;
 import android.app.usage.UsageStatsManager;
@@ -18,13 +19,14 @@ import android.util.Log;
 
 /**
  * Notices when chess.com is closed. While the screen is on it reads Android's list of opened and
- * closed screens every 15 seconds; while the screen is off it does nothing.
+ * closed screens every 15 seconds, and every 3 while chess.com is open; while the screen is off it does nothing.
  */
 public class WatchService extends Service {
     static final String CHESS = "com.chess";
     static final String TURN_OFF = "off";
     private static final String TAG = "Postgame";
     private static final long EVERY = 15000;
+    private static final long EVERY_IN_CHESS = 3000;
     private static final long OVERLAP = 60000;
 
     private final LeaveDetector detector = new LeaveDetector();
@@ -36,6 +38,8 @@ public class WatchService extends Service {
     private SharedPreferences store;
     private PowerManager power;
     private PowerManager.WakeLock awake;
+    private volatile int following;
+    private volatile boolean stopped;
 
     private final BroadcastReceiver screen = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -83,7 +87,7 @@ public class WatchService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
-        startForeground(1, Notices.watching(this));
+        startForeground(Notices.WATCHING, Notices.watching(this));
         store = Store.of(this);
         power = (PowerManager) getSystemService(POWER_SERVICE);
         awake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "postgame:leave");
@@ -104,7 +108,7 @@ public class WatchService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        startForeground(1, Notices.watching(this));
+        startForeground(Notices.WATCHING, Notices.watching(this));
         if (intent != null && TURN_OFF.equals(intent.getAction())) {
             turn(this, false);
             return START_NOT_STICKY;
@@ -114,6 +118,7 @@ public class WatchService extends Service {
 
     @Override
     public void onDestroy() {
+        stopped = true;
         unregisterReceiver(screen);
         handler.removeCallbacks(look);
         thread.quitSafely();
@@ -136,19 +141,46 @@ public class WatchService extends Service {
             read();
             if (detector.takeLeave(System.currentTimeMillis())) {
                 store.edit().putLong(Store.LEFT, detector.leftAt).putLong(Store.HANDLED, detector.handled).commit();
-                awake.acquire(40000);
-                try {
-                    if (!Signal.send(this)) Signal.later(this);
-                    else Updater.daily(this);
-                } finally {
-                    awake.release();
-                }
+                follow();
             }
         } catch (RuntimeException e) {
             Log.w(TAG, "could not look", e);
         }
-        if (power.isInteractive()) again(EVERY);
+        if (power.isInteractive()) again(detector.inside || detector.waiting() ? EVERY_IN_CHESS : EVERY);
         else if (detector.waiting() || detector.inside) again(3000); // settles within seconds, then sleeps with the phone
+    }
+
+    /** Tells the bot and shows how the review is coming along. On its own thread, so that the next game is noticed too. */
+    private void follow() {
+        final long seconds = detector.takeSeconds();
+        final int mine = ++following;
+        new Thread("follow") {
+            @Override public void run() {
+                PowerManager.WakeLock busy = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "postgame:review");
+                busy.acquire(Follow.LIMIT + 60000);
+                try {
+                    show(Notices.working(WatchService.this, "Finding your game", "", -1));
+                    if (!Signal.send(WatchService.this, seconds)) {
+                        Signal.later(WatchService.this);
+                        return;
+                    }
+                    new Follow(WatchService.this) {
+                        @Override boolean over() { return stopped || following != mine; }
+                        @Override void show(android.app.Notification n) { WatchService.this.show(n); }
+                    }.run();
+                    Updater.daily(WatchService.this);
+                } catch (RuntimeException e) {
+                    Log.w(TAG, "could not follow", e);
+                } finally {
+                    if (following == mine) show(Notices.watching(WatchService.this));
+                    busy.release();
+                }
+            }
+        }.start();
+    }
+
+    private void show(android.app.Notification notification) {
+        if (!stopped) ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(Notices.WATCHING, notification);
     }
 
     private void read() {

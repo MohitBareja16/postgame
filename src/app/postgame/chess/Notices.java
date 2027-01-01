@@ -16,7 +16,8 @@ import org.json.JSONObject;
 
 /** Everything the app shows in Android's notification list. */
 final class Notices {
-    private static final int WATCHING = 1, UPDATE = 2, CARD = 3, BLIND = 4;
+    static final int WATCHING = 1;
+    private static final int UPDATE = 2, CARD = 3, BLIND = 4;
 
     private Notices() {}
 
@@ -28,9 +29,21 @@ final class Notices {
     static Notification watching(Context context) {
         PendingIntent off = PendingIntent.getService(context, 0, new Intent(context, WatchService.class).setAction(WatchService.TURN_OFF), PendingIntent.FLAG_IMMUTABLE);
         return builder(context, "watch", "Watching for finished games", 1)
-            .setContentTitle("Waiting for you to leave chess.com")
+            .setContentTitle("Ready for your next game")
             .setContentIntent(open(context, WATCHING, null))
             .addAction(0, "Turn off", off)
+            .build();
+    }
+
+    /** Takes the place of the notification above while a game is being reviewed. Percent is -1 while that isn't known. */
+    static Notification working(Context context, String title, String detail, int percent) {
+        return builder(context, "progress", "Review progress", 2)
+            .setContentTitle(title)
+            .setContentText(detail)
+            .setProgress(100, Math.max(0, percent), percent < 0)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(open(context, WATCHING, null))
             .build();
     }
 

@@ -15,7 +15,7 @@ import bookText from './book.txt';
 //   - the phone calling /ping/<key> when you leave the chess.com app
 //   - asking for a review, in the app or with the button in Telegram
 // It then fetches your game list, analyses new rapid/blitz games with Stockfish and sends you
-// a card for each. After a ping it looks twice, then goes back to sleep.
+// a card for each. After a ping it looks a few times, then goes back to sleep.
 //
 // Cards go to any of: a Telegram bot, a Discord channel, the Postgame app. The app sets these
 // through /app/settings, and they are kept in the Coach object.
@@ -23,24 +23,31 @@ import bookText from './book.txt';
 // In Telegram there is one message per game: a card (picture) with a short caption.
 // Progress notes and button taps are deleted as soon as they are out of date.
 //
-// chess.com's network keeps a saved copy of the game list for each part of the world and
-// goes on handing it out for about 80 minutes. The Last-Modified header says when a
-// copy was made, so the bot can tell an old one. It asks from a region whose copy has
-// run out, and if every region has a recent copy, it looks again when one expires.
+// A game is in chess.com's list seconds after it ends, but chess.com's network keeps a copy of
+// that list in each part of the world. A copy that is asked for again and again goes on being
+// handed out for hours; one that has been left alone is made anew at the next request. So the bot
+// has a Scout in each part of the world, and never asks one that hasn't rested. The list comes in
+// two formats with separate copies, which doubles the number of sources. The cf-cache-status
+// header says whether a list was made for this request.
+//
+// The Scouts also share the analysis, so that a game takes seconds instead of a minute.
 //
 // Settings in Cloudflare: APP_KEY (secret), CHESSCOM_USERNAME (text), COACH and SCOUT (Durable Objects).
 // Bots made before version 2 have TELEGRAM_TOKEN (secret) instead of APP_KEY; both work.
 // Accuracy, blunder and game phase formulas follow the ones Lichess publishes.
 
-const VERSION = 2;         // raise this with every change, so the app offers the update
+const VERSION = 3;         // raise this with every change, so the app offers the update
 const CHESS_API = 'https://api.chess.com/pub/player/';
 const BUTTON = '♟ Analyse my last game';
-const LOOKS = [45, 240];          // seconds after a ping
-const COPY_LIFE = 4860;           // seconds chess.com's network keeps a copy (81 minutes, to be safe)
+const LOOKS = [2, 25];            // seconds after a ping
+const SHORT = [2];                // the same, if chess.com was open for less than a minute
+const REST = 4860;                // seconds to leave a source alone before asking it again
+const TRIES = 3;                  // sources to ask per look
 const REGIONS = ['apac', 'oc', 'wnam', 'afr', 'eeur', 'enam', 'weur'];
-const TRIES = 3;                  // regions to ask per look
 const NODES = 250000;             // search effort per position
-const BATCH = 12;                 // positions per wake-up, to stay well inside the CPU limit
+const BATCH = 8;                  // positions per piece of work, to stay well inside the CPU limit
+const PACE = 350;                 // milliseconds per position, until the bot has timed itself
+const SOURCES = ['', '/pgn'].flatMap((format) => REGIONS.map((region) => region + format));
 const TAIL = 40;                  // newest games to read from a month
 const MAX_JOBS = 10;
 const KEEP = 20;                  // cards kept for the app
@@ -57,7 +64,7 @@ export default {
     }
     if (url.pathname.startsWith('/ping/')) {
       if (!(await coach.knows('ping', url.pathname.slice(6)))) return new Response('Forbidden', { status: 403 });
-      ctx.waitUntil(coach.ping());
+      ctx.waitUntil(coach.ping(Number(url.searchParams.get('s') || 600)));
       return new Response('ok');
     }
     if (url.pathname.startsWith('/app/')) {
@@ -78,14 +85,28 @@ export default {
   },
 };
 
-// Fetches the game list from one part of the world.
+// One per part of the world: fetches the game list there, and helps with the analysis.
 export class Scout extends DurableObject {
-  async games(user, months) {
+  async games(user, months, format) {
     const lists = [];
-    for (const month of months) lists.push(await monthGames(user, month));
-    return { games: lists.flatMap((l) => l.games).filter(wanted), madeAt: lists[0].madeAt };
+    for (const month of months) lists.push(await monthGames(user, month, format));
+    return { games: lists.flatMap((l) => l.games).filter(wanted), fresh: lists[0].fresh };
+  }
+
+  // Evaluates some of a game's positions. `line` has each move and the position before it.
+  weigh(line, plies, ending) {
+    const work = async () => {
+      const found = [];
+      for (const ply of plies) found.push(await weigh(line, ply, ending, !found.length));
+      return found;
+    };
+    // Scouts can end up in the same process, where they share one engine: take turns.
+    const turn = (queueForEngine || Promise.resolve()).catch(() => {}).then(work);
+    queueForEngine = turn;
+    return turn;
   }
 }
+let queueForEngine = null;
 
 export class Coach extends DurableObject {
   read(key, fallback) { return this.ctx.storage.kv.get(key) ?? fallback; }
@@ -140,7 +161,7 @@ export class Coach extends DurableObject {
       if (patch.user && patch.user.trim().toLowerCase() !== this.user()) {
         c.user = patch.user.trim();
         for (const key of ['looks', 'queue', 'taps']) this.write(key, []);
-        this.write('copies', {});
+        this.write('touched', {});
         this.write('last', null);
         this.write('since', nowSeconds());
       }
@@ -165,6 +186,8 @@ export class Coach extends DurableObject {
     const queue = this.read('queue', []);
     const job = queue[0];
     const next = this.read('asked') || job ? Date.now() : this.read('looks', [])[0];
+    const total = job?.moves ? job.moves.length + 1 : 60;
+    const done = job?.evals ? job.evals.filter(Boolean).length : 0;
     let bot = c.telegram?.bot;
     if (!bot && this.token()) {
       bot = (await telegram(this.token(), 'getMe', {}).catch(() => ({}))).username || '';
@@ -176,7 +199,8 @@ export class Coach extends DurableObject {
       phone: !!c.phone,
       telegram: this.token() ? { bot, started: !!this.read('owner') } : null,
       discord: c.discord ? { name: c.discord.name, problem: this.read('discordProblem', '') } : null,
-      reviewing: job ? { opponent: job.opponent, done: job.moves ? Math.round((100 * job.evals.length) / (job.moves.length + 1)) : 0, more: queue.length - 1 } : null,
+      reviewing: job ? { opponent: job.opponent, done: Math.round((100 * done) / total), more: queue.length - 1, left: Math.ceil(((total - done) * this.read('pace', PACE)) / 1000) + 3 } : null,
+      looking: !job && !!next && next - Date.now() < 100000, // for a game you just finished
       asked: !!this.read('asked'),
       nextIn: next ? Math.max(0, Math.round((next - Date.now()) / 1000)) : null,
       said: this.read('said', null),
@@ -245,12 +269,12 @@ export class Coach extends DurableObject {
     return this.status();
   }
 
-  async ping() {
+  async ping(seconds) {
     if (!this.ready()) return;
     if (!this.read('since')) this.write('since', nowSeconds() - 3600);
     this.write('said', null);
     this.write('left', nowSeconds());
-    this.write('looks', LOOKS.map((s) => Date.now() + s * 1000));
+    this.write('looks', (seconds < 60 ? SHORT : LOOKS).map((s) => Date.now() + s * 1000));
     await this.schedule();
   }
 
@@ -311,77 +335,81 @@ export class Coach extends DurableObject {
     this.write('queue', this.read('queue', []).slice(1));
     this.write('told', {});
     this.write('recent', [...this.read('recent', []), { id: job.id, pgn: job.pgn, black: job.black }].slice(-20));
-    this.write('done', [...this.read('done', []), job.id].slice(-200));
+    this.write('done', [...this.read('done', []), job.id, job.twin].filter(Boolean).slice(-200));
   }
 
   // ----- finding games -----
 
   async look(asked) {
     const user = this.user();
-    const left = this.read('left', nowSeconds());
-    const { games, madeAt, retryIn } = await this.fetchGames(user, left);
-    const current = madeAt >= left; // made after you left the app, so it should have your last game
+    const { games, fresh: current, retryIn } = await this.fetchGames(user);
 
+    if (!this.read('codes')) { // bots before version 3 didn't note the codes of games they had done
+      this.write('codes', true);
+      this.write('since', Math.max(this.read('since', 0), this.read('cards', [])[0]?.at || 0));
+    }
     const queue = this.read('queue', []);
-    const known = new Set([...this.read('done', []), ...queue.map((j) => j.id)]);
+    const known = new Set([...this.read('done', []), ...queue.flatMap((j) => [j.id, j.twin])].filter(Boolean));
+    const isKnown = (g) => known.has(gameId(g)) || known.has(twin(g));
     const last = this.read('last');
     const latest = games.at(-1);
     const since = this.read('since', 0);
-    const firstCard = asked && !last?.id && !last?.at && latest && !queue.some((j) => j.id === gameId(latest));
-    const fresh = games.filter((g) => (firstCard && g === latest) || (!known.has(gameId(g)) && g.end_time > since)).slice(-MAX_JOBS);
+    const firstCard = asked && !last?.id && !last?.at && latest && !queue.length;
+    const fresh = games.filter((g) => (firstCard && g === latest) || (!isKnown(g) && g.end_time > since)).slice(-MAX_JOBS);
     this.write('queue', [...queue, ...fresh.map((g) => toJob(g, user))]);
-    if (current && fresh.length) this.write('looks', []);
-    if (!current && !this.read('looks', []).length) this.write('looks', [Date.now() + retryIn * 1000]);
+    const waiting = !current && !fresh.length && !this.read('looks', []).length; // no source could make a new list
+    if (fresh.length) this.write('looks', []);
+    if (waiting) this.write('looks', [Date.now() + retryIn * 1000]);
+    const over = current && !fresh.length && !queue.length && !this.read('looks', []).length;
     if (!asked) {
       const note = this.read('note');
-      if (current && !fresh.length && !queue.length && !this.read('looks', []).length) {
-        this.write('said', { text: 'No new rapid or blitz game found.', at: Date.now() });
-        if (note) await this.call('editMessageText', { message_id: note, text: 'No new rapid or blitz game found.' }).catch(console.warn);
-      }
+      if (over) this.write('said', { text: 'No new rapid or blitz game found.', at: Date.now() });
+      if (over && note) await this.call('editMessageText', { message_id: note, text: 'No new rapid or blitz game found.' }).catch(console.warn);
+      if (waiting && !queue.length) this.write('said', { text: `chess.com hasn't listed your game yet. Checking again in ${Math.ceil(retryIn / 60)} min.`, at: Date.now() });
       return;
     }
 
-    if (fresh.length) return void await this.note(`Reviewing your game vs <b>${escape(toJob(latest, user).opponent)}</b>\nReady in about a minute.`);
+    if (fresh.length) return void await this.note(`Reviewing your game vs <b>${escape(toJob(latest, user).opponent)}</b>\nReady in less than a minute.`);
     if (queue.length) return void await this.note('Still reviewing. Your card is on its way.');
     const extra = last?.id ? { reply_parameters: { message_id: last.id, allow_sending_without_reply: true } } : {};
-    if (!current) {
-      return void await this.note(`<b>No newer game yet</b>\nchess.com is still giving out an old list. I'll look again in ${Math.ceil(retryIn / 60)} min.`, extra);
+    if (waiting) {
+      return void await this.note(`<b>No newer game yet</b>\nchess.com is still giving out an old list. I'll check again in ${Math.ceil(retryIn / 60)} min.`, extra);
     }
-    if (!this.read('looks', []).length) this.write('looks', [Date.now() + LOOKS[1] * 1000]);
-    await this.note("<b>No newer game yet</b>\nJust finished one? I'll look again in 4 min.", extra);
+    if (!this.read('looks', []).length) this.write('looks', [Date.now() + 20000]);
+    await this.note("<b>No newer game yet</b>\nJust finished one? I'll check again in a few seconds.", extra);
   }
 
-  // Asks regions whose copy has run out until one returns a list made after `left`.
-  async fetchGames(user, left) {
+  // Asks the sources that have rested longest, until one makes a new list.
+  async fetchGames(user) {
     const now = nowSeconds();
     const today = new Date(now * 1000);
-    const month = monthOf(today);
-    const months = [month];
+    const months = [monthOf(today)];
     if (today.getUTCDate() === 1 && today.getUTCHours() < 14) months.push(monthOf(new Date((now - 86400) * 1000)));
-    const copies = this.read('copies', {});
-    const made = (region) => copies[`${region} ${month}`] || 0;
-    const oldest = [...REGIONS].sort((a, b) => made(a) - made(b));
-    const free = oldest.filter((region) => now - made(region) > COPY_LIFE);
+    const touched = this.read('touched', {});
+    const last = (source) => touched[`${source} ${months[0]}`] || 0;
+    const rested = SOURCES.filter((source) => now - last(source) > REST).sort((a, b) => last(a) - last(b));
     const found = new Map();
-    let madeAt = 0;
+    let fresh = false;
     let failure = null;
-    for (const region of free.length ? free.slice(0, TRIES) : oldest.slice(0, 1)) {
+    for (const source of rested.slice(0, TRIES)) {
+      const [region, format] = source.split('/');
+      touched[`${source} ${months[0]}`] = now;
       try {
         const scout = this.env.SCOUT.get(this.env.SCOUT.idFromName(region), { locationHint: region });
-        const list = await scout.games(user, months);
-        copies[`${region} ${month}`] = list.madeAt;
-        madeAt = Math.max(madeAt, list.madeAt);
+        const list = await scout.games(user, months, format);
         for (const g of list.games) found.set(gameId(g), g);
-        console.log(`${region}: ${list.games.length} games, list made ${now - list.madeAt}s ago`);
-        if (list.madeAt >= left) break;
+        fresh = list.fresh;
+        failure = null;
+        console.log(`${source}: ${list.games.length} games, ${fresh ? 'new list' : 'old list'}`);
+        if (fresh) break;
       } catch (err) {
         failure = err;
       }
     }
-    if (!madeAt && failure) throw failure;
-    this.write('copies', Object.fromEntries(Object.entries(copies).filter(([key]) => key.endsWith(month))));
-    const retryIn = Math.max(60, Math.min(...REGIONS.map(made)) + COPY_LIFE - now + 5);
-    return { games: [...found.values()].sort((a, b) => a.end_time - b.end_time), madeAt, retryIn };
+    this.write('touched', Object.fromEntries(Object.entries(touched).filter(([key]) => key.endsWith(months[0]))));
+    if (!found.size && failure) throw failure;
+    const retryIn = Math.max(60, Math.min(...SOURCES.map(last)) + REST - now + 5);
+    return { games: [...found.values()].sort((a, b) => a.end_time - b.end_time), fresh, retryIn };
   }
 
   // ----- analysing -----
@@ -396,29 +424,35 @@ export class Coach extends DurableObject {
       job.moves = chess.history({ verbose: true }).map((m) => ({ san: m.san, uci: m.lan, fen: m.before, after: m.after, captured: m.captured }));
       job.fen = chess.fen();
       job.ending = chess.isCheckmate() ? 'mate' : chess.isStalemate() || chess.isInsufficientMaterial() ? 'draw' : '';
-      job.evals = [];
+      job.evals = Array(job.moves.length + 1).fill(null);
+      job.began = Date.now();
       if (job.moves.length < 2) {
         this.finish(job);
         return;
       }
     }
-    const total = job.moves.length;
-    for (let n = 0; n < BATCH && job.evals.length <= total; n++) {
-      const ply = job.evals.length;
-      if (ply === total && job.ending) job.evals.push(job.ending === 'draw' ? { cp: 0 } : { won: ply % 2 ? 1 : -1 });
-      else {
-        const played = job.moves.slice(0, ply).map((m) => m.uci);
-        const found = await search(played, NODES);
-        if (job.moves[ply]?.uci === found.best) { // how good was the next-best move? (for "Great")
-          const others = new Chess(job.moves[ply].fen).moves({ verbose: true }).map((m) => m.lan).filter((m) => m !== found.best);
-          if (others.length) found.next = await search(played, NODES * 0.4, others);
+    const missing = job.evals.flatMap((e, ply) => (e ? [] : [ply]));
+    if (missing.length) {
+      const line = job.moves.map(({ uci, fen }) => ({ uci, fen }));
+      const pieces = [];
+      while (missing.length) pieces.push(missing.splice(0, BATCH));
+      const failures = [];
+      const help = async (region) => {
+        const scout = this.env.SCOUT.get(this.env.SCOUT.idFromName(region), { locationHint: region });
+        for (let plies; (plies = pieces.shift());) {
+          const found = await scout.weigh(line, plies, job.ending);
+          plies.forEach((ply, i) => { job.evals[ply] = found[i]; });
+          const rest = this.read('queue', []).slice(1); // new games may have been added meanwhile
+          this.write('queue', [job, ...rest]);
         }
-        job.evals.push(found);
+      };
+      await Promise.all(REGIONS.map((region) => help(region).catch((err) => failures.push(err))));
+      if (job.evals.includes(null)) { // done so far is kept; the next try does the rest
+        if (failures.length === REGIONS.length || (job.stuck = (job.stuck || 0) + 1) > 3) throw failures[0];
+        this.write('queue', [job, ...this.read('queue', []).slice(1)]);
+        return;
       }
-    }
-    if (job.evals.length <= total) {
-      this.write('queue', [job, ...queue.slice(1)]);
-      return;
+      this.write('pace', Math.min(2000, Math.round((Date.now() - job.began) / job.evals.length)));
     }
     const link = (await importToLichess(job)) || `${this.read('origin')}/g/${job.id}`;
     const stats = summarise(job);
@@ -453,7 +487,7 @@ export class Coach extends DurableObject {
     const told = before.id === job.id ? before : { id: job.id };
     const failures = [];
     // Several games in one go: only the first card makes a sound.
-    const silent = nowSeconds() - this.read('buzzed', 0) < 600;
+    const silent = nowSeconds() - this.read('buzzed', 0) < 120;
     await this.tidy();
     if (this.talks() && !told.telegram) {
       try {
@@ -480,15 +514,26 @@ export class Coach extends DurableObject {
     }
     this.write('told', told);
     if (failures.length) throw failures[0];
-    if (!silent) this.write('buzzed', nowSeconds());
+    if (!silent && (told.telegram || told.discord)) this.write('buzzed', nowSeconds());
   }
 }
 
 // ---------- Stockfish ----------
 
+async function weigh(line, ply, ending, first) {
+  if (ply === line.length && ending) return ending === 'draw' ? { cp: 0 } : { won: ply % 2 ? 1 : -1 };
+  const played = line.slice(0, ply).map((m) => m.uci);
+  const found = await search(played, NODES, null, first);
+  if (line[ply]?.uci === found.best) { // how good was the next-best move? (for "Great")
+    const others = new Chess(line[ply].fen).moves({ verbose: true }).map((m) => m.lan).filter((m) => m !== found.best);
+    if (others.length) found.next = await search(played, NODES * 0.4, others);
+  }
+  return found;
+}
+
 let engine = null;
 
-async function search(moves, nodes, only) {
+async function search(moves, nodes, only, clear) {
   if (!engine) {
     const fresh = { hear: () => {} };
     fresh.send = await createEngine(stockfish, (line) => fresh.hear(line));
@@ -496,7 +541,7 @@ async function search(moves, nodes, only) {
   }
   const black = moves.length % 2 === 1;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('the engine stopped responding.')), 20000);
+    const timer = setTimeout(() => { engine = null; reject(new Error('the engine stopped responding.')); }, 20000);
     let score = { cp: 0 };
     engine.hear = (line) => {
       const s = line.match(/ score (cp|mate) (-?\d+)\b(?! (?:upper|lower)bound)/);
@@ -506,7 +551,7 @@ async function search(moves, nodes, only) {
       clearTimeout(timer);
       resolve({ ...score, best: b[1] });
     };
-    if (!moves.length) engine.send('ucinewgame');
+    if (clear) engine.send('ucinewgame');
     engine.send(`position startpos${moves.length ? ` moves ${moves.join(' ')}` : ''}`);
     engine.send(`go nodes ${nodes}${only ? ` searchmoves ${only.join(' ')}` : ''}`);
   });
@@ -790,21 +835,53 @@ async function draw(svg) {
 // ---------- chess.com ----------
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
-const gameId = (g) => (String(g.url).match(/\/(\d+)$/) || [])[1];
+// Games have a number in one format's address and a long code in the other's. The code is also in the PGN.
+const fromCode = (text) => { const m = String(text).match(/game\/live\/([0-9a-f]{8})-([0-9a-f]{4})-/); return m ? String(parseInt(m[1] + m[2], 16)) : ''; };
+const gameId = (g) => (String(g.url).match(/\/(\d+)$/) || [])[1] || fromCode(g.url);
+const twin = (g) => fromCode((String(g.pgn).match(/\[Link "([^"]*)"\]/) || [])[1]);
 const playedBlack = (g, user) => g.black.username.toLowerCase() === user;
 const monthOf = (d) => `${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 
 const wanted = (g) => g.rules === 'chess' && ['rapid', 'blitz'].includes(g.time_class) && g.pgn && gameId(g);
 
-async function monthGames(user, month) {
-  const r = await fetch(`${CHESS_API}${user}/games/${month}`, {
-    headers: { 'User-Agent': `postgame-bot/2 (github.com/MohitBareja16/postgame; username: ${user})`, Accept: 'application/json' },
+async function monthGames(user, month, format) {
+  const r = await fetch(`${CHESS_API}${user}/games/${month}${format ? `/${format}` : ''}`, {
+    headers: { 'User-Agent': `postgame-bot/3 (github.com/MohitBareja16/postgame; username: ${user})`, Accept: '*/*' },
   });
-  if (r.status === 404) return { games: [], madeAt: nowSeconds() };
+  if (r.status === 404) return { games: [], fresh: true };
   if (!r.ok) throw new Error(`chess.com answered HTTP ${r.status}. Try again in a minute.`);
-  const stamp = Date.parse(r.headers.get('last-modified'));
-  return { games: newestGames(await r.text()), madeAt: stamp ? Math.floor(stamp / 1000) : nowSeconds() };
+  const fresh = !['HIT', 'STALE', 'UPDATING'].includes(r.headers.get('cf-cache-status'));
+  const text = await r.text();
+  return { games: format ? pgnGames(text) : newestGames(text), fresh };
 }
+
+// The other format: PGN, newest game first. Turned into what the usual list would say.
+function pgnGames(text) {
+  const games = [];
+  let from = 0;
+  while (games.length < TAIL && from < text.length) {
+    let to = text.indexOf('\n[Event ', from + 1);
+    if (to < 0) to = text.length;
+    const pgn = text.slice(from, to).trim();
+    from = to + 1;
+    const tag = (name) => (pgn.match(new RegExp(`\\[${name} "([^"]*)"\\]`)) || [])[1] || '';
+    const [base, inc] = tag('TimeControl').split('+').map(Number);
+    const length = base + 40 * (inc || 0);
+    if (!length || tag('Variant') || tag('SetUp') || !tag('Link')) continue; // daily games and variants
+    const how = (WAYS.find(([pattern]) => pattern.test(tag('Termination'))) || [])[1] || '';
+    const result = { '1-0': ['win', how], '0-1': [how, 'win'] }[tag('Result')] || [how, how];
+    games.push({
+      url: tag('Link'), pgn, rules: 'chess', time_control: tag('TimeControl'), time_class: length < 180 ? 'bullet' : length < 600 ? 'blitz' : 'rapid',
+      end_time: Math.floor(Date.parse(`${tag('EndDate').replaceAll('.', '-')}T${tag('EndTime')}Z`) / 1000) || 0,
+      white: { username: tag('White'), rating: Number(tag('WhiteElo')), result: result[0] }, black: { username: tag('Black'), rating: Number(tag('BlackElo')), result: result[1] },
+    });
+  }
+  return games.reverse();
+}
+const WAYS = [
+  [/timeout vs/, 'timevsinsufficient'], [/insufficient/, 'insufficient'], [/checkmate/, 'checkmated'], [/resign/, 'resigned'], [/on time/, 'timeout'],
+  [/abandon/, 'abandoned'], [/agree/, 'agreed'], [/repetition/, 'repetition'], [/stalemate/, 'stalemate'], [/50/, '50move'],
+];
 
 // A month can be several MB, so only the end of it is parsed.
 function newestGames(text) {
@@ -833,11 +910,12 @@ function toJob(g, user) {
   const me = playedBlack(g, user) ? 'black' : 'white';
   const them = me === 'black' ? 'white' : 'black';
   const [mine, theirs] = [g[me], g[them]];
-  const result = mine.result === 'win' ? 'win' : DRAWS[mine.result] ? 'draw' : 'loss';
-  const title = { win: `Won by ${LOSSES[theirs.result] || theirs.result}`, draw: `Draw by ${DRAWS[mine.result]}`, loss: `Lost by ${LOSSES[mine.result] || mine.result}` }[result];
+  const result = mine.result === 'win' ? 'win' : theirs.result === 'win' ? 'loss' : 'draw';
+  const by = (way) => (way ? ` by ${way}` : '');
+  const title = { win: `Won${by(LOSSES[theirs.result] || theirs.result)}`, draw: `Draw${by(DRAWS[mine.result])}`, loss: `Lost${by(LOSSES[mine.result] || mine.result)}` }[result];
   const [base, inc] = String(g.time_control).split('+').map(Number);
   return {
-    id: gameId(g), url: g.url, pgn: g.pgn, end: g.end_time, me, them, black: me === 'black', opponent: theirs.username, result, title,
+    id: gameId(g), twin: twin(g), url: g.url, pgn: g.pgn, end: g.end_time, me, them, black: me === 'black', opponent: theirs.username, result, title,
     tc: `${g.time_class === 'blitz' ? 'Blitz' : 'Rapid'} ${base / 60}+${inc || 0}`,
     players: { white: [g.white.username, g.white.rating], black: [g.black.username, g.black.rating] },
   };
