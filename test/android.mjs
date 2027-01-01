@@ -103,8 +103,8 @@ async function main() {
   ok(JSON.parse(await js('phone.state()')).status.phone, 'bot kept its address');
 
   sh('appops write-settings'); await sleep(2); // Android saves permissions set by command only now and then
-  sh(`am stopservice -n ${APP}/.WatchService`); sh(`run-as ${APP} am stopservice ${APP}/.WatchService`); await sleep(2);
-  if (!serving()) { sh(`cmd jobscheduler run -f ${APP} 3`); await until('closed by the phone: the hourly check starts it again', 30, serving); } else { ok(/app.postgame.chess\/.WatchJob/.test(sh('dumpsys jobscheduler')), 'the hourly check is planned'); }
+  sh(`su 0 am stopservice -n ${APP}/.WatchService`); await sleep(2); ok(!serving(), '(the phone closes the app)');
+  sh(`cmd jobscheduler run -f ${APP} 3`); await until('the hourly check starts it again', 30, serving);
 
   adb('reboot'); await sleep(15); adb('wait-for-device'); await until('phone restarted', 240, () => sh('getprop sys.boot_completed') === '1'); await until('watching after a restart without opening the app', 120, serving); sh('input keyevent 82');
   pings = (await control()).pings; await sleep(10); chess(); await sleep(8); home(); await until('and still notices', 60, async () => (await control()).pings === pings + 1);
