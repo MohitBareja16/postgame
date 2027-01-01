@@ -37,8 +37,8 @@ const js = async (code) => { const d = await new Promise((r, e) => { waiting.set
 const text = () => js("document.querySelector('main').innerText");
 const shows = (t, s = 15) => until(`shows "${t}"`, s, async () => (await text()).includes(t));
 const tap = async (t) => { if (!(await js(`(()=>{const b=[...document.querySelectorAll('button')].find(b=>!b.disabled&&b.offsetParent&&b.innerText.includes(${JSON.stringify(t)}));b&&b.click();return !!b})()`))) throw new Error(`no button "${t}" in: ${await text()}`); };
-// Android only lets the app in front read what was copied. On a slow emulator something else can be in front for a moment.
-const inFront = () => until('app is in front', 60, async () => { const f = sh('dumpsys window | grep mCurrentFocus'); if (f.includes(APP)) return true; console.log(`note: in front is ${f}`); if (f.includes('launcher')) sh('am force-stop com.google.android.apps.nexuslauncher'); await sleep(2); // it freezes at times sh(`am start -W -n ${APP}/.MainActivity`); await sleep(2); return false; });
+// Android only lets the app in front read what was copied. On a slow emulator its home screen can freeze in front.
+const inFront = () => until('app is in front', 60, async () => { const f = sh('dumpsys window | grep mCurrentFocus'); if (f.includes(APP)) return true; console.log(`note: in front is ${f}`); if (f.includes('launcher')) sh('am force-stop com.google.android.apps.nexuslauncher'); await sleep(2); sh(`am start -W -n ${APP}/.MainActivity`); await sleep(2); return false; });
 const open = async () => { sh(`am start -W -n ${APP}/.MainActivity`); await until('app opens', 40, async () => { await attach(); return (await text()).length > 10; }); };
 
 async function main() {
