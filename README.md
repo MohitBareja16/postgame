@@ -25,7 +25,8 @@ The switch on the home screen stops it completely.
 1. Change the bot in `assets/bot/worker.js` and raise `VERSION` at the top, or change the app.
 2. In `AndroidManifest.xml`, raise `versionCode` by one and set `versionName`, for example `1.2`.
 3. Describe the changes in `CHANGELOG.md` under `## 1.2`. People see this text before they update.
-4. Commit, then push a tag with the same number: `git tag v1.2 && git push origin v1.2`.
+4. Commit to `main`, and check that the tests pass under Actions.
+5. Open [Actions, Release](https://github.com/MohitBareja16/postgame/actions/workflows/release.yml) and tap **Run workflow**.
 
 GitHub builds, signs and publishes the release. Everyone's app then offers the update, and after that the new bot.
 
