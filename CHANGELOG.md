@@ -1,5 +1,11 @@
 # Changes
 
+## 1.3
+- Accuracy now matches chess.com's closely: it used to be up to 10 points too kind
+- Game rating starts from your own rating, like chess.com's, instead of showing 2300 for a good blitz game
+
+Update your bot after the app to get these.
+
 ## 1.2
 - Reviews arrive much sooner after you leave chess.com
 - A progress bar with the time left, in the notification and in the app

@@ -34,9 +34,9 @@ import bookText from './book.txt';
 //
 // Settings in Cloudflare: APP_KEY (secret), CHESSCOM_USERNAME (text), COACH and SCOUT (Durable Objects).
 // Bots made before version 2 have TELEGRAM_TOKEN (secret) instead of APP_KEY; both work.
-// Accuracy, blunder and game phase formulas follow the ones Lichess publishes.
+// Winning chances and game phases follow the formulas Lichess publishes.
 
-const VERSION = 3;         // raise this with every change, so the app offers the update
+const VERSION = 4;         // raise this with every change, so the app offers the update
 const CHESS_API = 'https://api.chess.com/pub/player/';
 const BUTTON = '♟ Analyse my last game';
 const LOOKS = [2, 25];            // seconds after a ping
@@ -473,10 +473,9 @@ export class Coach extends DurableObject {
 
   // Saved for the app, newest first.
   async keep(job, stats, link, png) {
-    const both = (f) => ({ white: f('white'), black: f('black') });
     const meta = {
       id: job.id, at: job.end || nowSeconds(), result: job.result, title: job.title, tc: job.tc, moves: Math.ceil(job.moves.length / 2), me: job.me,
-      players: job.players, accuracy: stats.accuracy, rating: both((s) => gameRating(stats.acpl[s])), learn: lessons(job, stats), link, url: job.url, picture: !!png,
+      players: job.players, accuracy: stats.accuracy, rating: stats.level, learn: lessons(job, stats), link, url: job.url, picture: !!png,
     };
     const cards = [meta, ...this.read('cards', []).filter((c) => c.id !== job.id)];
     for (const old of cards.splice(KEEP)) this.ctx.storage.kv.delete(`png:${old.id}`);
@@ -567,27 +566,38 @@ const asCp = (e) => clamp(e.won ? e.won * 1000 : e.mate !== undefined ? Math.sig
 const chances = (cp) => 2 / (1 + Math.exp(-0.00368208 * cp)) - 1;
 const winPercent = (cp) => 50 + 50 * chances(cp);
 
+// A move scores 100 if it gives away at most 1% of the winning chances, and less the more it costs.
+// The two constants make the result match chess.com's: 93 and 78 for a game it gave 94 and 78, and a
+// median of 75 (middle half 70 to 82) for 1400 to 2000 rated players, in 336 blitz games from Lichess.
 function accuracy(cps, firstIsWhite) {
   const win = cps.map(winPercent);
-  const size = clamp(Math.floor((cps.length - 1) / 10), 2, 8);
-  const windows = Array(Math.max(0, Math.min(size, win.length) - 2)).fill(win.slice(0, size));
-  for (let i = 0; i === 0 || i + size <= win.length; i++) windows.push(win.slice(i, i + size));
   const sides = { white: [], black: [] };
-  for (let i = 0; i + 1 < win.length && i < windows.length; i++) {
+  for (let i = 0; i + 1 < win.length; i++) {
     const white = (i % 2 === 0) === firstIsWhite;
     const lost = white ? win[i] - win[i + 1] : win[i + 1] - win[i];
-    const acc = lost <= 0 ? 100 : clamp(103.1668100711649 * Math.exp(-0.04354415386753951 * lost) - 2.166924740191411, 0, 100);
-    const mean = windows[i].reduce((a, b) => a + b, 0) / windows[i].length;
-    const spread = Math.sqrt(windows[i].reduce((a, b) => a + (b - mean) ** 2, 0) / windows[i].length);
-    sides[white ? 'white' : 'black'].push([acc, clamp(spread, 0.5, 12)]);
+    sides[white ? 'white' : 'black'].push(100 * Math.exp(-0.18 * Math.max(0, lost - 1)));
   }
-  const total = (list) => {
-    if (!list.length) return null;
-    const weighted = list.reduce((a, [x, w]) => a + x * w, 0) / list.reduce((a, [, w]) => a + w, 0);
-    const harmonic = list.length / list.reduce((a, [x]) => a + 1 / Math.max(1, x), 0);
-    return Math.round((weighted + harmonic) / 2);
-  };
-  return { white: total(sides.white), black: total(sides.black) };
+  const mean = (list) => (list.length ? Math.round(list.reduce((x, y) => x + y, 0) / list.length) : null);
+  return { white: mean(sides.white), black: mean(sides.black) };
+}
+
+// Median accuracy of players by rating, from 35,871 games reviewed by chess.com (whatsthisposition.com/chess-accuracy).
+const USUAL = { Blitz: [[300, 62.8], [1100, 73], [1500, 75], [2800, 86.1]], Rapid: [[300, 60.5], [1100, 72.4], [1500, 76.3], [2300, 82.5]] };
+function usual(kind, rating) {
+  const points = USUAL[kind] || USUAL.Blitz;
+  const r = clamp(rating, points[0][0], points.at(-1)[0]);
+  const i = Math.max(1, points.findIndex(([x]) => x >= r));
+  const [[r0, a0], [r1, a1]] = [points[i - 1], points[i]];
+  return a0 + ((a1 - a0) * (r - r0)) / (r1 - r0);
+}
+
+// The level this game was played at. Like chess.com's, it starts from the player's own rating and moves
+// with how far the accuracy is from what is usual at that rating: 30 points per percent, and never more than 700.
+// Long games score up to 5% higher (80.6 against 75 in the Lichess sample), so more is expected there.
+function gameRating(acc, rating, kind, moves) {
+  const expected = usual(kind, rating) + clamp((moves - 40) / 4, 0, 5);
+  const extra = 700 * Math.tanh((30 * (acc - expected)) / 700);
+  return clamp(Math.round((rating + extra) / 50) * 50, 100, 3200);
 }
 
 // Where the middlegame and endgame start, as ply numbers.
@@ -689,7 +699,9 @@ function summarise(job) {
     }
   }
   const mean = (list) => Math.round(list.reduce((a, b) => a + b, 0) / list.length);
-  return { ratings, count, phase, accuracy: accuracy(cps, true), acpl: { white: mean(loss.white), black: mean(loss.black) } };
+  const total = accuracy(cps, true);
+  const level = (side) => gameRating(total[side], job.players[side][1] || 1200, job.tc.split(' ')[0], moves.length / 2);
+  return { ratings, count, phase, accuracy: total, level: { white: level('white'), black: level('black') }, acpl: { white: mean(loss.white), black: mean(loss.black) } };
 }
 
 // Up to three moves that cost the most, in the order they were played.
@@ -747,9 +759,6 @@ function mark(kind, x, y, ink) { // centred on x, y; about 34 px
   if (kind === 'Book') return line(`M${x} ${y - 9}V${y + 13}M${x} ${y - 9}C${x - 6} ${y - 14} ${x - 12} ${y - 13} ${x - 16} ${y - 12}V${y + 9}C${x - 12} ${y + 8} ${x - 6} ${y + 8} ${x} ${y + 13}C${x + 6} ${y + 8} ${x + 12} ${y + 8} ${x + 16} ${y + 9}V${y - 12}C${x + 12} ${y - 13} ${x + 6} ${y - 14} ${x} ${y - 9}`);
   return `<circle cx="${x}" cy="${y}" r="12" fill="none" stroke="${ink}" stroke-width="5"/>`;
 }
-
-// A rough "how well was this game played" number: 3100 * e^(-0.01 * average centipawn loss), to the nearest 50.
-const gameRating = (acpl) => Math.min(3200, Math.max(100, Math.round((3100 * Math.exp(-0.01 * acpl)) / 50) * 50));
 
 function card(job, stats) {
   const g = { ...job, ...stats };
@@ -810,7 +819,7 @@ function card(job, stats) {
   both((s, half) => {
     const x = s === me ? 190 : W - 190;
     out.push(`<rect x="${x - 115}" y="${y}" width="230" height="96" rx="12" fill="${half.tile}"/>`);
-    out.push(label(x, y + 71, gameRating(g.acpl[s]), 70, half.ink, { weight: 700 }));
+    out.push(label(x, y + 71, g.level[s], 70, half.ink, { weight: 700 }));
   });
   y += 20;
   pill(56, NEUTRAL, 'Game rating', '#FFFFFF');
