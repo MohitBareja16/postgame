@@ -44,9 +44,9 @@ const SHORT = [2];                // the same, if chess.com was open for less th
 const REST = 3900;                // seconds to leave a source alone before asking it again
 const TRIES = 3;                  // sources to ask per look
 const REGIONS = ['apac', 'oc', 'wnam', 'afr', 'eeur', 'enam', 'weur'];
-const NODES = 250000;             // search effort per position
-const BATCH = 8;                  // positions per piece of work, to stay well inside the CPU limit
-const PACE = 350;                 // milliseconds per position, until the bot has timed itself
+const NODES = 2000000;            // search effort per position: about 23 moves deep in the middlegame
+const BATCH = 4;                  // positions per piece of work, to stay well inside the CPU limit of 30 seconds
+const PACE = 900;                 // milliseconds per position, until the bot has timed itself
 const SOURCES = ['', '/pgn'].flatMap((format) => REGIONS.map((region) => region + format));
 const TAIL = 40;                  // newest games to read from a month
 const MAX_JOBS = 10;
@@ -97,7 +97,7 @@ export class Scout extends DurableObject {
   weigh(line, plies, ending) {
     const work = async () => {
       const found = [];
-      for (const ply of plies) found.push(await weigh(line, ply, ending, !found.length));
+      for (const ply of [...plies].reverse()) found.unshift(await weigh(line, ply, ending, !found.length)); // what follows helps to judge what came before
       return found;
     };
     // Scouts can end up in the same process, where they share one engine: take turns.
@@ -189,6 +189,10 @@ export class Coach extends DurableObject {
     const next = this.read('asked') || job || seeking ? Date.now() : this.read('looks', [])[0];
     const total = job?.moves ? job.moves.length + 1 : 60;
     const done = job?.evals ? job.evals.filter(Boolean).length : 0;
+    // Work comes back in pieces, seconds apart. In between, the clock tells how far it should be.
+    const pace = this.read('pace4', PACE), spent = job?.began ? Date.now() - job.began : 0;
+    const share = Math.max(done / total, Math.min(0.95, spent / (total * pace)));
+    const left = Math.ceil(Math.max((total * pace - spent) / 1000, ((1 - share) * total * pace) / 3000)) + 3;
     let bot = c.telegram?.bot;
     if (!bot && this.token()) {
       bot = (await telegram(this.token(), 'getMe', {}).catch(() => ({}))).username || '';
@@ -200,7 +204,7 @@ export class Coach extends DurableObject {
       phone: !!c.phone,
       telegram: this.token() ? { bot, started: !!this.read('owner') } : null,
       discord: c.discord ? { name: c.discord.name, problem: this.read('discordProblem', '') } : null,
-      reviewing: job ? { opponent: job.opponent, done: Math.round((100 * done) / total), more: queue.length - 1, left: Math.ceil(((total - done) * this.read('pace', PACE)) / 1000) + 3 } : null,
+      reviewing: job ? { opponent: job.opponent, done: Math.round(100 * share), more: queue.length - 1, left } : null,
       looking: !job && !!next && next - Date.now() < 100000, // for a game you just finished
       asked: !!this.read('asked'),
       nextIn: next ? Math.max(0, Math.round((next - Date.now()) / 1000)) : null,
@@ -433,6 +437,7 @@ export class Coach extends DurableObject {
         this.finish(job);
         return;
       }
+      this.write('queue', [job, ...this.read('queue', []).slice(1)]);
     }
     const missing = job.evals.flatMap((e, ply) => (e ? [] : [ply]));
     if (missing.length) {
@@ -455,7 +460,7 @@ export class Coach extends DurableObject {
         this.write('queue', [job, ...this.read('queue', []).slice(1)]);
         return;
       }
-      this.write('pace', Math.min(2000, Math.round((Date.now() - job.began) / job.evals.length)));
+      this.write('pace4', Math.min(5000, Math.round((Date.now() - job.began) / job.evals.length)));
     }
     const link = (await importToLichess(job)) || `${this.read('origin')}/g/${job.id}`;
     const stats = summarise(job);
@@ -539,11 +544,12 @@ async function search(moves, nodes, only, clear) {
   if (!engine) {
     const fresh = { hear: () => {} };
     fresh.send = await createEngine(stockfish, (line) => fresh.hear(line));
+    fresh.send('setoption name Hash value 32');
     engine = fresh;
   }
   const black = moves.length % 2 === 1;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { engine = null; reject(new Error('the engine stopped responding.')); }, 20000);
+    const timer = setTimeout(() => { engine = null; reject(new Error('the engine stopped responding.')); }, 60000);
     let score = { cp: 0 };
     engine.hear = (line) => {
       const s = line.match(/ score (cp|mate) (-?\d+)\b(?! (?:upper|lower)bound)/);
@@ -566,19 +572,21 @@ const asCp = (e) => clamp(e.won ? e.won * 1000 : e.mate !== undefined ? Math.sig
 const chances = (cp) => 2 / (1 + Math.exp(-0.00368208 * cp)) - 1;
 const winPercent = (cp) => 50 + 50 * chances(cp);
 
-// A move scores 100 if it gives away at most 1% of the winning chances, and less the more it costs.
-// The two constants make the result match chess.com's: 93 and 78 for a game it gave 94 and 78, and a
-// median of 75 (middle half 70 to 82) for 1400 to 2000 rated players, in 336 blitz games from Lichess.
+// Accuracy is 100 less the average cost of a move. What counts is how far a move sets its player back, in
+// pawns that count for less the further ahead someone is; small losses cost next to nothing. The constants
+// are fitted to chess.com's accuracies of seven games (test/fixtures, 5 points off on average) and to
+// what 1400 to 2000 rated players usually get there, using 192 blitz games from Lichess.
+const LEAD = 7, WORST = 160, HEAVY = 1.5, SHAPE = 1.5;
 function accuracy(cps, firstIsWhite) {
-  const win = cps.map(winPercent);
+  const lead = cps.map((cp) => LEAD * Math.tanh(cp / 100 / LEAD));
   const sides = { white: [], black: [] };
-  for (let i = 0; i + 1 < win.length; i++) {
+  for (let i = 0; i + 1 < lead.length; i++) {
     const white = (i % 2 === 0) === firstIsWhite;
-    const lost = white ? win[i] - win[i + 1] : win[i + 1] - win[i];
-    sides[white ? 'white' : 'black'].push(100 * Math.exp(-0.18 * Math.max(0, lost - 1)));
+    const lost = Math.max(0, white ? lead[i] - lead[i + 1] : lead[i + 1] - lead[i]);
+    sides[white ? 'white' : 'black'].push(WORST * (1 - Math.exp(-((lost / HEAVY) ** SHAPE))));
   }
-  const mean = (list) => (list.length ? Math.round(list.reduce((x, y) => x + y, 0) / list.length) : null);
-  return { white: mean(sides.white), black: mean(sides.black) };
+  const score = (list) => (list.length ? Math.round(Math.max(0, 100 - list.reduce((x, y) => x + y, 0) / list.length)) : null);
+  return { white: score(sides.white), black: score(sides.black) };
 }
 
 // Median accuracy of players by rating, from 35,871 games reviewed by chess.com (whatsthisposition.com/chess-accuracy).
@@ -652,27 +660,38 @@ function sacrifices(fen, uci) {
   for (const row of chess.board()) for (const p of row) if (p && p.color === mine && !'pk'.includes(p.type)) worst = Math.max(worst, gain(chess, p.square));
   return worst - won >= 2;
 }
-function rate(moves, evals) {
-  const cps = evals.map(asCp);
+// A player's chance of winning (0 to 1) from an evaluation. Being a pawn up means less to weaker players.
+function chance(e, side, rating) {
+  const pawns = clamp(e.won ? e.won * 15 : e.mate !== undefined ? Math.sign(e.mate) * 15 : e.cp / 100, -15, 15) * side;
+  const perPawn = 0.2 + 0.2 * clamp((rating - 600) / 1400, 0, 1);
+  return 1 / (1 + Math.exp(-perPawn * pawns));
+}
+
+// Names each move the way chess.com describes it: by the winning chances it gives away, with the limits
+// from support.chess.com/en/articles/8572705. Brilliant, Great and Miss are only put in words there, so
+// those rules are our own reading.
+function rate(moves, evals, players) {
   let inBook = true;
   const out = [];
   moves.forEach((m, i) => {
-    const white = i % 2 === 0, s = white ? 1 : -1;
-    const before = winPercent(cps[i] * s), after = winPercent(cps[i + 1] * s), lost = Math.max(0, before - after);
+    const side = i % 2 ? -1 : 1, rating = players[i % 2 ? 'black' : 'white'][1] || 1200;
+    const of = (e) => chance(e, side, rating);
     const best = m.uci === evals[i].best;
+    const before = of(evals[i]), after = best ? Math.max(before, of(evals[i + 1])) : of(evals[i + 1]);
+    const lost = Math.max(0, before - after);
+    const gift = i ? Math.max(0, before - of(evals[i - 1])) : 0; // what the opponent's last move gave away
+    const without = best && evals[i].next ? of(evals[i].next) : before; // the chances with another good move
     inBook = inBook && bookText.includes(`\n${m.after.split(' ').slice(0, 4).join(' ').replace(/ [a-h][36]$/, ' -')}\n`);
-    const slipped = out[i - 1] && ['Mistake', 'Blunder', 'Miss'].includes(out[i - 1].name);
+    const recapture = i > 0 && m.captured && moves[i - 1].uci.slice(2, 4) === m.uci.slice(2, 4);
+    const obvious = () => recapture || (moves[i - 1]?.san.endsWith('+') && new Chess(m.fen).moves().length <= 4);
     let name;
-    if (inBook) name = 'Book';
-    else if (!best && lost >= 5) {
-      name = lost >= 15 ? 'Blunder' : lost >= 10 ? 'Mistake' : 'Inaccuracy';
-      if (name !== 'Inaccuracy' && slipped && after >= 45) name = 'Miss';
-    } else {
-      name = best ? 'Best' : lost < 2 ? 'Excellent' : 'Good';
-      const recapture = i > 0 && moves[i - 1].uci.slice(2, 4) === m.uci.slice(2, 4) && m.captured;
-      if (lost < 2 && after >= 50 && before < 97 && sacrifices(m.fen, m.uci)) name = 'Brilliant';
-      else if (best && evals[i].next !== undefined && !recapture && before - winPercent(asCp(evals[i].next) * s) >= 10) name = 'Great';
-    }
+    if (inBook && lost < 0.1) name = 'Book';
+    else if (lost < 0.02 && after >= 0.5 && without < 0.85 && sacrifices(m.fen, m.uci)) name = 'Brilliant';
+    else if (best && evals[i].next && after >= 0.3 && before - without >= 0.1 && !obvious()) name = 'Great';
+    else if (best) name = 'Best';
+    else if (lost < 0.1) name = lost < 0.02 ? 'Excellent' : lost < 0.05 ? 'Good' : 'Inaccuracy';
+    else if (gift >= 0.1 && lost >= gift / 2 && after >= 0.3) name = 'Miss';
+    else name = lost < 0.2 ? 'Mistake' : 'Blunder';
     out.push({ name, lost });
   });
   return out;
@@ -681,7 +700,7 @@ function rate(moves, evals) {
 function summarise(job) {
   const { moves, evals } = job;
   const cps = evals.map(asCp);
-  const ratings = rate(moves, evals);
+  const ratings = rate(moves, evals, job.players);
   const count = { white: {}, black: {} };
   const loss = { white: [], black: [] };
   ratings.forEach(({ name }, i) => {

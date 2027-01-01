@@ -11,7 +11,7 @@ import org.json.JSONObject;
 
 /** After leaving chess.com: asks the bot every two seconds how far it is, until the card is there. */
 abstract class Follow {
-    static final long LIMIT = 4 * 60000;
+    static final long LIMIT = 12 * 60000;
 
     private final Context context;
 
