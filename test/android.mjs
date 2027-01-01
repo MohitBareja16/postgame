@@ -35,7 +35,7 @@ const open = async () => { sh(`am start -W -n ${APP}/.MainActivity`); await unti
 
 async function main() {
   console.log(`Android API ${API}, WebView ${sh("dumpsys webviewupdate | grep 'Current WebView'")}`);
-  sh('settings put global window_animation_scale 0; input keyevent 82');
+  sh('settings put global window_animation_scale 0; settings put global hide_error_dialogs 1; input keyevent 82'); // slow emulators show "isn't responding" pop-ups for other apps
   await control('looks=15,60'); await control('played=1');
   adb('install', '-r', `${APKS}/chess.apk`); adb('install', '-r', `${APKS}/app.apk`);
 
