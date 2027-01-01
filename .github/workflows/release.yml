@@ -1,0 +1,31 @@
+name: Release
+# Runs when a tag such as v1.2 is pushed. Builds the app, signs it with your key and publishes it,
+# which is when people's apps offer the update.
+on:
+  push: { tags: ['v*'] }
+permissions: { contents: write }
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the version
+        run: |
+          VERSION=$(sed -n 's/.*versionName="\([^"]*\)".*/\1/p' AndroidManifest.xml)
+          [ "v$VERSION" = "$GITHUB_REF_NAME" ] || { echo "::error::The tag is $GITHUB_REF_NAME but AndroidManifest.xml says $VERSION."; exit 1; }
+          awk -v v="## $VERSION" '$0==v{on=1;next} /^## /{on=0} on' CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "::error::CHANGELOG.md has nothing under ## $VERSION."; exit 1; }
+      - run: sudo apt-get update -q && sudo apt-get install -yq aapt apksigner zipalign dalvik-exchange android-sdk-platform-23
+      - name: Build and sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYPASS: ${{ secrets.KEYPASS }}
+        run: |
+          [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYPASS" ] || { echo "::error::Add the KEYSTORE_BASE64 and KEYPASS secrets first. See the README."; exit 1; }
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/postgame.keystore"
+          KEYSTORE="$RUNNER_TEMP/postgame.keystore" ./build.sh
+          rm "$RUNNER_TEMP/postgame.keystore"
+          apksigner verify --print-certs Postgame.apk | grep -q "$(cat signing-certificate.txt)" || { echo "::error::Signed with a different key, so nobody could install it as an update."; exit 1; }
+      - run: gh release create "$GITHUB_REF_NAME" Postgame.apk --title "Postgame ${GITHUB_REF_NAME#v}" --notes-file notes.md
+        env: { GH_TOKEN: "${{ github.token }}" }

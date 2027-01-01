@@ -1,0 +1,6 @@
+build/
+node_modules
+Postgame.apk
+*.keystore
+*.idsig
+__pycache__/

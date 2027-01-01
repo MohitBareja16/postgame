@@ -1,0 +1,83 @@
+package app.postgame.chess;
+
+import android.app.Notification;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.os.Build;
+
+import java.io.File;
+
+import org.json.JSONObject;
+
+/** Everything the app shows in Android's notification list. */
+final class Notices {
+    private static final int WATCHING = 1, UPDATE = 2, CARD = 3;
+
+    private Notices() {}
+
+    static boolean allowed(Context context) {
+        return Build.VERSION.SDK_INT < 33 || context.checkSelfPermission("android.permission.POST_NOTIFICATIONS") == 0;
+    }
+
+    /** Android requires one while the app watches. It is silent and sits at the bottom of the list. */
+    static Notification watching(Context context) {
+        PendingIntent off = PendingIntent.getService(context, 0, new Intent(context, WatchService.class).setAction(WatchService.TURN_OFF), PendingIntent.FLAG_IMMUTABLE);
+        return builder(context, "watch", "Watching for finished games", 1)
+            .setContentTitle("Waiting for you to leave chess.com")
+            .setContentIntent(open(context, WATCHING, null))
+            .addAction(0, "Turn off", off)
+            .build();
+    }
+
+    static void card(Context context, JSONObject card, File picture) {
+        boolean white = card.optString("me").equals("white");
+        String me = white ? "white" : "black", them = white ? "black" : "white";
+        String opponent = card.optJSONObject("players").optJSONArray(them).optString(0);
+        String id = card.optString("id");
+        String text = card.optJSONObject("accuracy").optInt(me) + "% accuracy, game rating " + card.optJSONObject("rating").optInt(me);
+        Notification.Builder b = builder(context, "cards", "Game reviews", 3)
+            .setContentTitle(card.optString("title") + " vs " + opponent)
+            .setContentText(text)
+            .setAutoCancel(true)
+            .setWhen(card.optLong("at") * 1000)
+            .setShowWhen(true)
+            .setContentIntent(open(context, CARD, id));
+        Bitmap image = picture.exists() ? BitmapFactory.decodeFile(picture.getPath()) : null;
+        if (image != null) b.setStyle(new Notification.BigPictureStyle().bigPicture(image).setSummaryText(text));
+        manager(context).notify(id, CARD, b.build());
+    }
+
+    static void update(Context context, String version) {
+        manager(context).notify(UPDATE, builder(context, "updates", "App updates", 2)
+            .setContentTitle("Postgame " + version + " is ready")
+            .setContentText("Open the app to update.")
+            .setAutoCancel(true)
+            .setContentIntent(open(context, UPDATE, null))
+            .build());
+    }
+
+    private static PendingIntent open(Context context, int kind, String card) {
+        Intent intent = new Intent(context, MainActivity.class).setAction("open:" + kind + ":" + card).putExtra("card", card);
+        return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    private static NotificationManager manager(Context context) {
+        return (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+    }
+
+    /** Channels came with Android 8; they are reached by name because the build tools know Android 6. */
+    private static Notification.Builder builder(Context context, String channel, String name, int importance) {
+        try {
+            Class<?> type = Class.forName("android.app.NotificationChannel");
+            Object made = type.getConstructor(String.class, CharSequence.class, int.class).newInstance(channel, name, importance);
+            NotificationManager.class.getMethod("createNotificationChannel", type).invoke(manager(context), made);
+            return Notification.Builder.class.getConstructor(Context.class, String.class).newInstance(context, channel).setSmallIcon(R.drawable.status).setColor(0xFF1F7A54);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}
