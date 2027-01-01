@@ -71,7 +71,7 @@ async function main() {
   adb('reboot'); await sleep(15); adb('wait-for-device'); await until('phone restarted', 240, () => sh('getprop sys.boot_completed') === '1'); await until('watching after a restart without opening the app', 120, serving); sh('input keyevent 82');
   pings = (await control()).pings; await sleep(10); chess(); await sleep(8); home(); await until('and still notices', 60, async () => (await control()).pings === pings + 1);
 
-  sh(`appops set ${APP} GET_USAGE_STATS ignore`); sh('am broadcast -a android.intent.action.MY_PACKAGE_REPLACED -n ${APP}/.BootReceiver'.replace('${APP}', APP)); await sleep(2); if (API >= 33) ok(/needs usage access again/.test(sh('dumpsys notification --noredact')), 'usage access lost: says so'); sh(`appops set ${APP} GET_USAGE_STATS allow`);
+  sh(`appops set ${APP} GET_USAGE_STATS ignore`); sh('su 0 am broadcast -a android.intent.action.MY_PACKAGE_REPLACED -n ${APP}/.BootReceiver'.replace('${APP}', APP)); await sleep(2); if (API >= 33) ok(/needs usage access again/.test(sh('dumpsys notification --noredact')), 'usage access lost: says so'); sh(`appops set ${APP} GET_USAGE_STATS allow`);
 
   const file = `${APKS}/Postgame.apk`, sha = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
   const release = (sum) => control('release=' + encodeURIComponent(JSON.stringify({ tag_name: 'v99.0', body: '- Something new', assets: [{ name: 'Postgame.apk', size: fs.statSync(file).size, digest: `sha256:${sum}`, browser_download_url: `http://10.0.2.2:8799/file/${file}` }] })));
