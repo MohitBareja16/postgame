@@ -13,7 +13,8 @@ const ok = (c, what) => { if (!c) throw new Error(what); n++; console.log(`ok   
 const until = async (what, seconds, f) => { const t = Date.now(); for (;;) { let v; try { v = await f(); } catch { v = null; } if (v) { ok(true, `${what} (${Math.round((Date.now() - t) / 1000)} s)`); return v; } if (Date.now() - t > seconds * 1000) throw new Error(`${what}: not within ${seconds} s`); await sleep(0.5); } };
 const API = Number(sh('getprop ro.build.version.sdk'));
 const shot = (name) => fs.writeFileSync(`${SHOTS}/${API}-${name}.png`, execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1e8 }));
-const serving = () => sh(`dumpsys activity services ${APP}`).includes('ServiceRecord');
+const services = () => sh(`dumpsys activity services ${APP}`);
+const serving = () => /ServiceRecord\{[^}]*WatchService/.test(services());
 const home = () => sh('input keyevent 3');
 const chess = () => sh('am start -W -n com.chess/.Board');
 
@@ -84,4 +85,7 @@ async function main() {
   await until('watching again after the update', 60, serving); await open(); await shows('Latest game'); ok(JSON.parse(await js('phone.state()')).version === '99.0', 'settings and games kept'); shot('10-updated');
   const crash = adb('logcat', '-d', '-b', 'crash'); ok(!crash.includes(APP), `no crashes ${crash.slice(0, 1500)}`);
 }
-main().then(() => { console.log(`${n} passed on API ${API}`); process.exit(0); }, (e) => { console.error(`FAILED: ${e.message}`); try { shot('failed'); } catch { /* no screen */ } console.error(sh('logcat -d -t 600 | grep -iE "postgame|chromium|AndroidRuntime" | tail -60')); process.exit(1); });
+main().then(() => { console.log(`${n} passed on API ${API}`); process.exit(0); }, async (e) => {
+  console.error(`FAILED: ${e.message}`);
+  console.error(`PAGE: ${await text().catch((x) => x.message)}\nSTATE: ${await js('phone.state()').catch((x) => x.message)}\nSERVICES: ${services().slice(0, 1500)}\nSERVER: ${JSON.stringify(await control())}`);
+  try { shot('failed'); } catch { /* no screen */ } console.error(sh('logcat -d -t 600 | grep -iE "postgame|chromium|AndroidRuntime" | tail -60')); process.exit(1); });
