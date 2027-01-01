@@ -87,5 +87,5 @@ async function main() {
 }
 main().then(() => { console.log(`${n} passed on API ${API}`); process.exit(0); }, async (e) => {
   console.error(`FAILED: ${e.message}`);
-  console.error(`PAGE: ${await text().catch((x) => x.message)}\nSTATE: ${await js('phone.state()').catch((x) => x.message)}\nSERVICES: ${services().slice(0, 1500)}\nSERVER: ${JSON.stringify(await control())}`);
+  console.error(`OPS: ${sh(`appops get ${APP}; uptime`)}\nLOG: ${sh("logcat -d -b all | grep -iE 'Postgame|BOOT_COMPLETED|app.postgame' | grep -v BLOCKED | tail -60")}\nPAGE: ${await text().catch((x) => x.message)}\nSTATE: ${await js('phone.state()').catch((x) => x.message)}\nSERVICES: ${services().slice(0, 1500)}\nSERVER: ${JSON.stringify(await control())}`);
   try { shot('failed'); } catch { /* no screen */ } console.error(sh('logcat -d -t 600 | grep -iE "postgame|chromium|AndroidRuntime" | tail -60')); process.exit(1); });

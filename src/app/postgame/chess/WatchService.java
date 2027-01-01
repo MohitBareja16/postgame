@@ -59,6 +59,7 @@ public class WatchService extends Service {
     static void sync(Context context) {
         Intent intent = new Intent(context, WatchService.class);
         boolean ready = Store.ready(context) && allowed(context);
+        Log.i(TAG, "watch: " + ready + ", switched on and set up: " + Store.ready(context) + ", usage access: " + allowed(context));
         try {
             if (!ready) {
                 context.stopService(intent);
