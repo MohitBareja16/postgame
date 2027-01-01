@@ -22,12 +22,7 @@ jobs:
     timeout-minutes: 50
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { api: 29, image: google_apis }
-          - { api: 34, image: google_apis }
-          - { api: 36, image: google_apis }
-          - { api: '37.0', image: google_apis_ps16k }
+      matrix: { api: [29, 34, 36] } # the Android 17 emulator keeps restarting itself on GitHub's machines
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -41,7 +36,7 @@ jobs:
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
-          target: ${{ matrix.image }}
+          target: google_apis
           arch: x86_64
           profile: pixel_6
           disk-size: 8G
@@ -51,11 +46,6 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: ./test/run-android.sh
-      - name: Small screenshots (temporary)
-        if: always()
-        run: |
-          sudo apt-get update -q > /dev/null; sudo apt-get install -yq imagemagick > /dev/null
-          for f in build/shots/*.png; do echo "SHOT $(basename $f) $(convert $f -resize 360x -quality 60 jpg:- | base64 -w0)"; done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "screens-${{ matrix.api }}", path: build/shots }
