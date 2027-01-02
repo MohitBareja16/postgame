@@ -1,5 +1,11 @@
 # Changes
 
+## 1.4.1
+- The brilliant move counter is always shown under Games, also while it is at 0
+- One tap checks your older games for brilliant moves
+
+Your bot doesn't need an update for this one.
+
 ## 1.4
 - Puzzles from your own mistakes, in a new tab: find the move you missed, on a board like Lichess's
 - Your brilliant moves, each with its position, on the game's page and together in one collection

@@ -117,6 +117,8 @@ var SORTS = {
   blunder: ['Most blunders', function (c) { return counted(c, 'Blunder'); }, function (c) { return [counted(c, 'Blunder') + ' ??', c.accuracy[c.me] + '%']; }]
 };
 function kept(list) { return V.kind === 'all' ? list : list.filter(function (c) { return kindOf(c) === V.kind; }); }
+// Games reviewed before brilliant moves and puzzles were kept.
+function unchecked() { return G.filter(function (c) { return !c.made; }); }
 function brilliants(list) {
   var out = [];
   list.forEach(function (c) { (c.brilliant || []).forEach(function (b) { if (b.by === c.me) out.push({ c: c, b: b }); }); });
@@ -341,7 +343,7 @@ var PAGES = {
     var pinned = list.filter(function (c) { return c.pinned; }), rest = list.filter(function (c) { return !c.pinned; }), stars = brilliants(kept(G)).length;
     return html`<div class="title"><h1>Games</h1>${add}</div>${working()}
       <div class="tools">${kinds()}<button class="sorter" data-do="sort" aria-label="Sort: ${SORTS[V.sort][0]}">${ICON.sort}<span>${SORTS[V.sort][0]}</span></button></div>
-      ${stars ? html`<ul class="list">${row(stars === 1 ? '1 brilliant move' : stars + ' brilliant moves', 'Your collection', 'data-go="brilliant"', html`<u class="badge brilliant still"><span>!!</span></u>`)}</ul>` : ''}
+      ${newBot() || stars ? html`<ul class="list">${row(stars === 1 ? '1 brilliant move' : stars + ' brilliant moves', unchecked().length ? (unchecked().length === 1 ? '1 older game' : unchecked().length + ' older games') + ' not checked yet' : 'Your collection', 'data-go="brilliant"', html`<u class="badge brilliant still"><span>!!</span></u>`)}</ul>` : ''}
       ${pinned.length ? html`<div class="head"><h2>Pinned</h2></div><ul class="list">${pinned.map(gameRow)}</ul>${rest.length ? html`<div class="head"><h2>${V.sort === 'new' ? 'Other games' : SORTS[V.sort][0]}</h2></div>` : ''}` : ''}
       ${rest.length ? html`<ul class="list">${rest.slice(0, many).map(gameRow)}</ul>${moreButton(rest.length)}` : pinned.length ? '' : html`<div class="empty"><p>No ${V.kind} games here yet.</p></div>`}`;
   },
@@ -361,10 +363,11 @@ var PAGES = {
     return html`${out}`;
   },
   brilliant: function () {
-    var list = brilliants(kept(G));
-    return html`${top('Brilliant moves')}${kinds()}${list.length ? html`<div class="boards">${list.slice(0, many).map(function (x) {
+    var list = brilliants(kept(G)), bare = newBot() ? unchecked().slice(0, 10) : [], busy = S.status.reviewing;
+    return html`${top('Brilliant moves')}${working()}${kinds()}${list.length ? html`<div class="boards">${list.slice(0, many).map(function (x) {
       return html`<button class="mini" data-go="game" data-about="${x.c.id}">${boardOf(x.b, x.c.me)}<b>${numbered(x.b.ply, x.b.san)}</b><small>vs ${x.c.players[other(x.c)][0]}, ${day(x.c)}</small></button>`;
-    })}</div>${moreButton(list.length)}` : html`<div class="empty"><p>None here yet. A brilliant move gives up material and is still one of the best.</p></div>`}`;
+    })}</div>${moreButton(list.length)}` : html`<div class="empty"><p>None here yet. A brilliant move gives up material and is still one of the best, so most games have none.</p></div>`}<p class="error" role="alert"></p>
+      ${bare.length && !busy ? html`<div class="stack"><button class="btn tint" data-do="makePuzzles" data-about="10">Check ${bare.length === 1 ? 'my older game' : 'my last ' + bare.length + ' older games'}</button></div><p class="soft small" style="text-align:center;margin-top:10px">Reviews them again, a minute or two per game. You get their puzzles too.</p>` : ''}`;
   },
   game: function () {
     var c = byId(extra);
@@ -384,7 +387,7 @@ var PAGES = {
   puzzles: function () {
     var all = puzzles(), fresh = all.filter(function (z) { return !z.state; }).length;
     if (!all.length) {
-      var bare = G.filter(function (c) { return !c.made; }).slice(0, 5);
+      var bare = unchecked().slice(0, 5);
       return html`<h1>Puzzles</h1>${working()}<div class="empty">${ICON.pawn}<p>${old() ? 'Update your bot to get puzzles from your games.' : 'Every mistake in a reviewed game becomes a puzzle here: find the move you missed.'}</p></div><p class="error" role="alert"></p>
         ${old() ? html`<div class="stack"><button class="btn" data-go="home">Go to the update</button></div>` : newBot() && bare.length && !S.status.reviewing ? html`<div class="stack"><button class="btn" data-do="makePuzzles">Make puzzles from ${bare.length === 1 ? 'my last game' : 'my last ' + bare.length + ' games'}</button></div><p class="soft small" style="text-align:center;margin-top:10px">Takes a minute or two per game.</p>` : ''}`;
     }
@@ -672,13 +675,13 @@ var DO = {
     job(b, 'Adding', function () { return ask('review', JSON.stringify({ id: c.id, month: d.getUTCFullYear() + '/' + ('0' + (d.getUTCMonth() + 1)).slice(-2) })); }, function () { toast('Your review takes a minute or two'); drawn = ''; draw(); soon(1500); });
   },
   makePuzzles: function (b) {
-    var list = G.filter(function (c) { return !c.made; }).slice(0, 5);
+    var list = unchecked().slice(0, Number(b.dataset.about) || 5);
     job(b, 'Adding your games', function () {
       return list.reduce(function (before, c) {
         var d = new Date(c.at * 1000);
         return before.then(function () { return ask('review', JSON.stringify({ id: c.id, month: d.getUTCFullYear() + '/' + ('0' + (d.getUTCMonth() + 1)).slice(-2) })); });
       }, Promise.resolve());
-    }, function () { toast('The first puzzles come in a minute or two'); go('home'); soon(1500); });
+    }, function () { toast('The first game is done in a minute or two'); go('home'); soon(1500); });
   },
   nextPuzzle: function () { var z = nextPuzzle(); if (z) { start(z); el('board').scrollIntoView({ block: 'nearest' }); } },
   againPuzzle: function () { start(P.z); },
