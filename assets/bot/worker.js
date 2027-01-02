@@ -635,7 +635,7 @@ async function weigh(line, ply, ending, first) {
 }
 
 // The right moves, step by step: [{ good: [uci, ...], reply: uci }, ...]. The first step takes every move that is
-// about as good as the best. It goes on after the opponent's reply for as long as only one move is right.
+// about as good as the best, unless most moves are. It goes on after the opponent's reply for as long as only one move is right.
 async function solve(played, side) {
   const steps = [];
   const line = [...played];
@@ -643,11 +643,19 @@ async function solve(played, side) {
   for (const uci of line) chess.move(uci);
   while (steps.length < 3) {
     const width = steps.length ? 2 : 6;
-    const { lines } = await search(line, NODES, null, !steps.length, width);
-    const value = lines.map((l) => winPercent(asCp(l) * side));
-    const good = lines.filter((_, i) => value[0] - value[i] < 4).map((l) => l.pv[0]);
+    const look = async (count, near) => {
+      const { lines: found } = await search(line, steps.length ? NODES / 2 : NODES, null, !steps.length && count === width, count);
+      const worth = found.map((l) => winPercent(asCp(l) * side));
+      return [found, worth, found.filter((_, i) => worth[0] - worth[i] < near).map((l) => l.pv[0])];
+    };
+    let [lines, value, good] = await look(width, 4);
     const clear = good.length === 1 && (lines.length < 2 || value[0] - value[1] >= 10);
-    if (steps.length ? !clear || lines.length < 2 : good.length === 6) break; // nothing to find here
+    if (steps.length && (!clear || lines.length < 2)) break;
+    if (good.length === 6) { // there may be more: compare all moves
+      const all = chess.moves().length;
+      [lines, value, good] = await look(all, 6);
+      if (good.length > all / 2) break; // nothing to find here
+    }
     steps.push({ good });
     const [move, reply] = lines[0].pv;
     chess.move(move);

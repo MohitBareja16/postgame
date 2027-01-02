@@ -560,7 +560,7 @@ function panel(state, same) {
   if (state === 'done') {
     var names = p.steps[0].good.map(function (u) { return new ChessJS.Chess(p.fen).move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }).san; });
     var also = names.slice(1), more = nextPuzzle();
-    out = html`<div class="say2 ${P.failed ? '' : 'good'}"><i class="sign">${P.failed ? '✗' : '✓'}</i><div><strong>${P.failed ? 'Puzzle complete' : 'Solved!'}</strong><p>Best: <b>${numbered(p.ply, names[0])}</b>${also.length ? html`. Also good: ${also.join(', ')}` : ''}</p></div></div>
+    out = html`<div class="say2 ${P.failed ? '' : 'good'}"><i class="sign">${P.failed ? '✗' : '✓'}</i><div><strong>${P.failed ? 'Puzzle complete' : 'Solved!'}</strong><p>Best: <b>${numbered(p.ply, names[0])}</b>${also.length ? html`. Also good: ${also.slice(0, 4).join(', ')}${also.length > 4 ? ' and ' + (also.length - 4) + ' more' : ''}` : ''}</p></div></div>
       <p class="tale">Your ${p.san} (${p.kind.toLowerCase()}) went from ${p.from} to ${p.to}.</p>
       ${more ? html`<button class="go" data-do="nextPuzzle">Next puzzle</button>` : html`<p class="tale">That was the last one. New puzzles come with your next games.</p>`}`;
   }

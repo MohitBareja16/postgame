@@ -21,7 +21,7 @@ async function boot(name) {
   const kind = { 'application/javascript+module': 'ESModule', 'application/wasm': 'CompiledWasm', 'application/octet-stream': 'Data', 'text/plain': 'Text' };
   const body = (f) => (f.type.includes('wasm') || f.type.includes('octet') ? f.data : String(f.data));
   S.mf = new Miniflare({
-    modules: [...files].sort((a, b) => (b.name === meta.main_module) - (a.name === meta.main_module)).map((f) => ({ type: kind[f.type], path: f.name, contents: body(f) })),
+    modules: [...files].map((f) => (f.name === 'worker.js' ? { ...f, data: String(f.data).replace('NODES = 2000000', 'NODES = 300000') } : f)).sort((a, b) => (b.name === meta.main_module) - (a.name === meta.main_module)).map((f) => ({ type: kind[f.type], path: f.name, contents: body(f) })),
     compatibilityDate: meta.compatibility_date, bindings: Object.fromEntries(meta.bindings.filter((b) => b.text !== undefined).map((b) => [b.name, b.text])),
     durableObjectsPersist: STATE,
     durableObjects: Object.fromEntries(meta.bindings.filter((b) => b.class_name).map((b) => [b.name, { className: b.class_name, useSQLite: true }])),
