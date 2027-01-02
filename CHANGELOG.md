@@ -1,7 +1,7 @@
 # Changes
 
 ## 1.4
-- Puzzles from your own mistakes, in a new tab: find the move you missed, on a Lichess-style board
+- Puzzles from your own mistakes, in a new tab: find the move you missed, on a board like Lichess's
 - Your brilliant moves, each with its position, on the game's page and together in one collection
 - Review any past game: pick it by month under Games
 - The games list has blitz and rapid logos, a filter, and sorting by accuracy, game rating, opponent, brilliant moves or blunders

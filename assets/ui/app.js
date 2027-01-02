@@ -562,7 +562,7 @@ function panel(state, same) {
     var also = names.slice(1), more = nextPuzzle();
     out = html`<div class="say2 ${P.failed ? '' : 'good'}"><i class="sign">${P.failed ? '✗' : '✓'}</i><div><strong>${P.failed ? 'Puzzle complete' : 'Solved!'}</strong><p>Best: <b>${numbered(p.ply, names[0])}</b>${also.length ? html`. Also good: ${also.slice(0, 4).join(', ')}${also.length > 4 ? ' and ' + (also.length - 4) + ' more' : ''}` : ''}</p></div></div>
       <p class="tale">Your ${p.san} (${p.kind.toLowerCase()}) went from ${p.from} to ${p.to}.</p>
-      ${more ? html`<button class="go" data-do="nextPuzzle">Next puzzle</button>` : html`<p class="tale">That was the last one. New puzzles come with your next games.</p>`}`;
+      ${more ? html`<button class="btn" data-do="nextPuzzle">Next puzzle</button>` : html`<p class="tale">That was the last one. New puzzles come with your next games.</p>`}`;
   }
   el('panel').innerHTML = html`<div class="feedback" role="status">${out}</div>
     <div class="links">${state === 'done' ? html`<button data-do="againPuzzle">Try again</button>${/lichess\.org/.test(z.c.link) ? html`<button data-open="link:${z.c.link}#${p.ply - 1}">Analyse on Lichess</button>` : ''}` : html`<button data-do="solution">View the solution</button>`}</div>

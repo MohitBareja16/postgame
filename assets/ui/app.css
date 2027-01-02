@@ -184,40 +184,35 @@ h1+.seg{margin-top:16px}
 .mini>b,.mini small{display:block}
 .mini small{font-size:13px;line-height:1.35;color:var(--soft)}
 
-/* puzzles, in Lichess's colours */
-body[data-page=puzzles]{--page:#EDEBE9;--top:#FFFFFF;--tint:#DEDBD7;--ink:#4D4D4D;--soft:#787878;--line:#D9D9D9;--go:#5B8A22;--goTint:#DCE8CB;--goInk:#3D6410;background:var(--page);font-family:"Noto Sans",Roboto,system-ui,sans-serif}
-[data-dark] body[data-page=puzzles]{--page:#161512;--top:#262421;--tint:#302E2C;--ink:#BABABA;--soft:#999999;--line:#404040;--go:#7FA93F;--goTint:#36412A;--goInk:#D2E6B3}
-.at-puzzles{padding-top:10px}
-.pztop{display:flex;align-items:center;min-height:48px;margin:0 -8px 8px 0}
+/* puzzles */
+.pztop{display:flex;align-items:center;gap:4px;min-height:48px;margin:0 -8px 12px 0}
 .pztop .back{margin-left:-12px}
-.pztop h1{flex:1;font-size:22px;font-weight:600;letter-spacing:0}
-.pztop .all{min-height:48px;padding:0 8px;color:#3692E7;font-weight:600}
-html:not([data-dark]) .pztop .all,html:not([data-dark]) .links button{color:#1566B0}
-#board{margin:0 -20px;touch-action:none;cursor:pointer}
-#board .cg{border-radius:0}
-.feedback{margin:0 -20px;background:var(--top);box-shadow:0 1px 2px rgba(0,0,0,.18)}
-.say2{display:flex;align-items:center;gap:16px;min-height:100px;padding:16px 20px}
-.say2 strong{display:block;font-size:21px;font-weight:600;line-height:1.25}
-.say2 p{margin-top:2px;font-size:15.500px;line-height:1.4}
-.say2 b,.from b{font-weight:700}
-.king{flex:none;width:58px;height:58px;background-size:cover}
-.sign{flex:none;width:52px;text-align:center;font:400 50px/1 system-ui,sans-serif;color:#C33}
-.good .sign{color:#629924}
-.good strong{color:#4B7A14}.bad strong{color:#B32D2D}
-[data-dark] .good strong{color:#8CBF48}[data-dark] .bad strong{color:#EE7A7A}
-.tale{margin-top:-4px;padding:0 20px 16px;color:var(--soft);font-size:15px}
-.tale+.tale{margin-top:-8px}
-.go{display:block;width:100%;min-height:58px;background:#4E7D14;color:#fff;font-size:18px;font-weight:600;text-align:center}
-.go:active{background:#426A10}
-.links{display:flex;justify-content:center;gap:8px;margin-top:6px}
-.links button{min-height:48px;padding:0 14px;color:#3692E7;font-weight:600;font-size:15px}
-.streak{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 14px}
-.streak i{width:28px;height:28px;border-radius:3px;display:grid;place-items:center;font:700 15px/1 system-ui,sans-serif;color:#fff;background:#4E7D14}
-.streak .no{background:#B32D2D}
-.from{display:flex;align-items:center;gap:12px;width:100%;min-height:64px;padding:10px 14px;border-radius:6px;background:var(--top)}
-.from span{flex:1;min-width:0}
+.pztop h1{flex:1}
+.pztop .all{min-height:48px;padding:0 8px;color:var(--go);font-weight:650}
+#board{margin:0 -12px;touch-action:none;cursor:pointer}
+#board .cg{border-radius:6px}
+.feedback{margin-top:16px;padding:18px;border-radius:24px;background:var(--top)}
+.say2{display:flex;align-items:center;min-height:60px}
+.say2>i{flex:none;width:56px;height:56px;margin-right:16px;border-radius:18px}
+.say2 strong{display:block;font-size:var(--mid);font-weight:650;line-height:1.25;letter-spacing:-.012em}
+.say2 p{margin-top:3px;line-height:1.4;color:var(--soft)}
+.say2 b{color:var(--ink)}
+.king{background-color:#F0D9B5;background-size:cover}
+.sign{display:grid;place-items:center;background:var(--loss);color:var(--top);font:700 30px/1 system-ui,sans-serif}
+.good .sign{background:var(--win)}
+.good strong{color:var(--win)}.bad strong{color:var(--loss)}
+.tale{margin-top:12px;color:var(--soft)}
+.feedback .btn{margin-top:16px}
+.links{display:flex;justify-content:center;margin:4px 0}
+.links button{min-height:48px;padding:0 14px;color:var(--go);font-weight:650}
+.streak{display:flex;flex-wrap:wrap;margin:0 0 10px 2px}
+.streak i{width:30px;height:30px;margin:0 6px 6px 0;border-radius:10px;display:grid;place-items:center;font:700 15px/1 system-ui,sans-serif;color:var(--top);background:var(--win)}
+.streak .no{background:var(--loss)}
+.from{display:flex;align-items:center;width:100%;min-height:72px;padding:12px 18px;border-radius:24px;background:var(--top)}
+.from:active{background:var(--tint)}
+.from span{flex:1;min-width:0;margin:0 14px}
 .from small{display:block;font-size:14px;color:var(--soft)}
-.from>svg{width:20px;height:20px}
+.from>svg{width:20px;height:20px;color:var(--soft)}
 .promote{position:absolute;left:0;top:0;width:100%;height:100%;z-index:4;background:rgba(22,21,18,.7)}
 .promote button{position:absolute;width:12.5%;height:12.5%;border-radius:50%;background:#B0B0B0;box-shadow:inset 0 0 12px 3px #808080}
 .promote button:active{background:#D59020}
