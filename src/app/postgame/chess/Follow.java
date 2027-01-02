@@ -24,13 +24,12 @@ abstract class Follow {
     abstract void show(Notification notification);
 
     void run() {
-        Bot bot = new Bot(Store.of(context).getString(Store.PING, ""));
         long until = SystemClock.elapsedRealtime() + LIMIT;
         int misses = 0;
         while (!over() && SystemClock.elapsedRealtime() < until) {
             SystemClock.sleep(2000);
             try {
-                JSONObject status = bot.status();
+                JSONObject status = Cards.status(context);
                 misses = 0;
                 Cards.take(context, status, !MainActivity.visible);
                 JSONObject review = status.optJSONObject("reviewing");

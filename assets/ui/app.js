@@ -12,7 +12,10 @@ var busy = false;
 var setup = false;     // going through the first setup
 var key = '';          // a pasted Cloudflare key, held only until it is used
 var calls = {}, nextCall = 1;
-var TABS = ['home', 'games', 'settings'];
+var TABS = ['home', 'games', 'puzzles', 'settings'];
+var G = [], stamp = -1;  // every game kept on the phone, newest first
+var V = { kind: 'all', sort: 'new' }; // how the list of games is shown
+var many = 60;           // how much of a long list is drawn
 var ORDER = ['user', 'cloud', 'places', 'access'];
 
 // ----- small tools -----
@@ -33,6 +36,12 @@ function html(parts) {
 }
 var ICON = {
   pawn: raw('<svg class="pawn" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.500a4 4 0 0 1 2.500 7.100H16v2.200h-1.800c.2 3 1 4.700 2.800 6.400H7c1.800-1.700 2.600-3.400 2.800-6.400H8V9.600h1.500A4 4 0 0 1 12 2.500zM5.500 19.300h13v2.400h-13z"/></svg>'),
+  blitz: raw('<i class="logo blitz" role="img" aria-label="Blitz"><svg viewBox="0 0 24 24"><path d="M13.800 2.500 5 13.600h5.600L9.400 21.500 19 9.900h-6.100z"/></svg></i>'),
+  rapid: raw('<i class="logo rapid" role="img" aria-label="Rapid"><svg viewBox="0 0 24 24"><path d="M9.600 2.600h4.800M12 2.600v3M18.300 6.200l1.300 1.300"/><circle cx="12" cy="13.600" r="7.400"/><path d="M12 9.600v4.200l2.600 1.500"/></svg></i>'),
+  pin: raw('<svg class="pin" viewBox="0 0 24 24" aria-label="Pinned"><path d="M8.500 3.500h7l-1 6.500 3.500 3.500H6L9.500 10zM12 13.500v7"/></svg>'),
+  more: raw('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.500v.010M12 12v.010M12 18.500v.010" stroke-width="3.400"/></svg>'),
+  sort: raw('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.500 5v14M4 15.500 7.500 19l3.500-3.500M13.500 6.500H20M13.500 12h5M13.500 17.500h3"/></svg>'),
+  plus: raw('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>'),
   next: raw('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>'),
   back: raw('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>')
 };
@@ -54,15 +63,29 @@ window.answer = function (id, ok, value) {
   call.reject({ code: value.slice(0, cut), message: value.slice(cut + 1) });
 };
 var hiding;
-function toast(text) {
-  el('toast').textContent = text;
-  el('toast').className = 'show';
+var undo = null;
+function toast(text, back) {
+  undo = back || null;
+  el('toast').innerHTML = html`<span>${text}</span>${back ? html`<button data-do="undo">Undo</button>` : ''}`.raw;
+  el('toast').className = back ? 'show ask' : 'show';
   clearTimeout(hiding);
-  hiding = setTimeout(function () { el('toast').className = ''; }, 4000);
+  hiding = setTimeout(function () { el('toast').className = ''; undo = null; }, back ? 6000 : 4000);
 }
+// A panel from the bottom with a few choices.
+function sheet(title, body) {
+  var box = el('sheet');
+  box.querySelector('.panel').innerHTML = html`<h2>${title}</h2>${body}`.raw;
+  box.hidden = false;
+}
+function closeSheet() { var was = !el('sheet').hidden; el('sheet').hidden = true; return was; }
 function load() {
   S = JSON.parse(phone.state());
   S.status = S.status || {};
+  if (S.library !== stamp) {
+    stamp = S.library;
+    G = JSON.parse(phone.games()).sort(function (a, b) { return b.at - a.at; });
+  }
+  try { var v = JSON.parse(S.view || '{}'); V = { kind: KINDS[v.kind] ? v.kind : 'all', sort: SORTS[v.sort] ? v.sort : 'new' }; } catch (e) { /* keeps the usual order */ }
   if (S.dark) document.documentElement.dataset.dark = ''; else delete document.documentElement.dataset.dark;
 }
 function when(ms) {
@@ -73,18 +96,44 @@ function when(ms) {
 }
 var old = function () { return S.linked && S.status.version && S.status.version < S.botVersion; };
 function timeLeft(s) { return s < 60 ? 'About ' + Math.max(5, Math.ceil(s / 5) * 5) + ' s left' : 'About ' + Math.round(s / 60) + ' min left'; }
-function cards() { return S.status.cards || []; }
+function cards() { return G; }
+function byId(id) { return G.filter(function (c) { return c.id === id; })[0]; }
+function other(c) { return c.me === 'white' ? 'black' : 'white'; }
+function kindOf(c) { return /^Rapid/.test(c.tc) ? 'rapid' : 'blitz'; }
+function day(c) { return when(c.at * 1000).replace(/^on /, ''); }
+function counted(c, name) { return c.count && c.count[c.me][name] || 0; }
+function numbered(ply, san) { return Math.ceil(ply / 2) + (ply % 2 ? '. ' : '... ') + san; }
+var newBot = function () { return S.status.version >= 5; };
+function change(id, patch) { phone.edit(id, JSON.stringify(patch)); load(); }
+var KINDS = { all: 'All', blitz: 'Blitz', rapid: 'Rapid' };
+// Each way to sort: its name, what counts (most first), and what the list then shows on the right.
+var SORTS = {
+  'new': ['Newest', function (c) { return c.at; }],
+  best: ['Highest accuracy', function (c) { return c.accuracy[c.me]; }],
+  worst: ['Lowest accuracy', function (c) { return -c.accuracy[c.me]; }],
+  rating: ['Highest game rating', function (c) { return c.rating[c.me]; }, function (c) { return [c.rating[c.me], c.accuracy[c.me] + '%']; }],
+  rival: ['Strongest opponent', function (c) { return c.players[other(c)][1] || 0; }, function (c) { return [c.players[other(c)][1], c.accuracy[c.me] + '%']; }],
+  brilliant: ['Most brilliant moves', function (c) { return counted(c, 'Brilliant'); }, function (c) { return [counted(c, 'Brilliant') + ' !!', c.accuracy[c.me] + '%']; }],
+  blunder: ['Most blunders', function (c) { return counted(c, 'Blunder'); }, function (c) { return [counted(c, 'Blunder') + ' ??', c.accuracy[c.me] + '%']; }]
+};
+function kept(list) { return V.kind === 'all' ? list : list.filter(function (c) { return kindOf(c) === V.kind; }); }
+function brilliants(list) {
+  var out = [];
+  list.forEach(function (c) { (c.brilliant || []).forEach(function (b) { if (b.by === c.me) out.push({ c: c, b: b }); }); });
+  return out;
+}
 
 // ----- moving around -----
 
 function go(name, about) {
   if (busy) return;
-  if (TABS.indexOf(name) >= 0) { trail = []; setup = false; phone.step(''); } else if (here && here !== name) trail.push([here, extra]);
+  if (TABS.indexOf(name) >= 0 && !about) { trail = []; setup = false; phone.step(''); } else if (here && here !== name) trail.push([here, extra]);
   show(name, about);
 }
 window.go = go;
 function show(name, about) {
-  here = name; extra = about || null; drawn = '';
+  closeSheet();
+  here = name; extra = about || null; drawn = ''; many = 60;
   load();
   if (setup && ORDER.indexOf(name) > 0) phone.step(name);
   draw();
@@ -93,6 +142,7 @@ function show(name, about) {
 }
 window.goBack = function () {
   if (busy) return true;
+  if (closeSheet()) return true;
   var last = trail.pop();
   if (!last && TABS.indexOf(here) > 0) last = ['home'];
   if (!last) return false;
@@ -107,6 +157,7 @@ function draw() {
   drawn = next;
   page.innerHTML = next;
   page.className = 'at-' + here;
+  document.body.dataset.page = here;
   document.body.classList.toggle('tabbed', TABS.indexOf(here) >= 0);
   tabs.hidden = TABS.indexOf(here) < 0;
   tabs.querySelectorAll('button').forEach(function (b) {
@@ -145,7 +196,7 @@ function game(c, tap) {
   function side(s, name) {
     return html`<div class="side ${s === 'white' ? 'w' : 'b'}"><em>${name}</em><strong>${c.accuracy[s]}<s>%</s></strong><small>${c.rating[s]} game rating</small></div>`;
   }
-  return html`<${raw(tap ? 'button data-go="game" data-about="' + Number(c.id) + '"' : 'div')} class="game ${c.result}"><div class="result">${c.title}<small>${c.tc}</small></div><div class="sides">${side(c.me, tap ? c.players[c.me][0] : 'You')}${side(them, tap ? c.players[them][0] : 'Opponent')}</div></${raw(tap ? 'button' : 'div')}>`;
+  return html`<${raw(tap ? 'button data-go="game" data-about="' + Number(c.id) + '"' : 'div')} class="game ${c.result}"><div class="result">${ICON[kindOf(c)]}<span>${c.title}</span><small>${c.tc}</small></div><div class="sides">${side(c.me, tap ? c.players[c.me][0] : 'You')}${side(them, tap ? c.players[them][0] : 'Opponent')}</div></${raw(tap ? 'button' : 'div')}>`;
 }
 function row(title, sub, attrs, right) {
   return html`<li><button class="row" ${raw(attrs)}><span><b>${title}</b>${sub ? html`<small>${sub}</small>` : ''}</span>${right === undefined ? ICON.next : right}</button></li>`;
@@ -153,6 +204,21 @@ function row(title, sub, attrs, right) {
 function toggle(title, sub, name, on) {
   return html`<li><button class="row" role="switch" aria-checked="${on ? 'true' : 'false'}" data-do="${name}"><span><b>${title}</b><small>${sub}</small></span><i class="sw"></i></button></li>`;
 }
+// What the bot is doing right now.
+function working() {
+  var st = S.status, r = st.reviewing;
+  if (!r && !st.asked && !st.looking) return '';
+  return html`<div class="working" role="status"><b>${r ? 'Reviewing your game vs ' + r.opponent : 'Finding your game'}</b><div class="bar${r ? '' : ' search'}"><div style="width:${r ? Number(r.done) : 30}%"></div></div>${r && r.left ? html`<p class="soft small" style="margin-top:8px">${timeLeft(r.left)}</p>` : ''}${r && r.more ? html`<p class="soft small" style="margin-top:8px">${r.more === 1 ? '1 more game' : r.more + ' more games'} after this</p>` : ''}</div>`;
+}
+function kinds() {
+  return html`<div class="seg" role="group" aria-label="Show">${Object.keys(KINDS).map(function (k) { return html`<button data-do="kind" data-about="${k}" aria-pressed="${V.kind === k ? 'true' : 'false'}">${k === 'all' ? '' : ICON[k]}${KINDS[k]}</button>`; })}</div>`;
+}
+function gameRow(c) {
+  var s = (SORTS[V.sort][2] || function () { return [c.accuracy[c.me] + '%', c.rating[c.me]]; })(c);
+  return html`<li class="with ${c.result}"><button class="row" data-go="game" data-about="${c.id}">${ICON[kindOf(c)]}<span><b>${c.players[other(c)][0]}${c.pinned ? ICON.pin : ''}</b><small>${c.title}, ${day(c)}</small></span><span class="score">${s[0]}<small>${s[1]}</small></span></button><button class="dots" data-do="more" data-about="${c.id}" aria-label="Pin or delete this game">${ICON.more}</button></li>`;
+}
+function moreButton(count) { return count > many ? html`<div class="stack"><button class="btn tint" data-do="showMore">Show more</button></div>` : ''; }
+function boardOf(b, side) { return raw(Board.html(b.fen, { side: side, squares: [b.uci.slice(0, 2), b.uci.slice(2, 4)], look: 'brilliant', badge: b.uci.slice(2, 4) })); }
 function places() {
   var t = S.status.telegram, d = S.status.discord;
   return html`<ul class="list">
@@ -260,28 +326,76 @@ var PAGES = {
     if (st.telegram && !st.telegram.started) out.push(html`<div class="note warn"><h2>Press Start in Telegram</h2><p>@${st.telegram.bot} can't write to you yet.</p><button class="btn slim" data-open="bot:${st.telegram.bot}">Open bot</button></div>`);
     if (st.discord && st.discord.problem) out.push(html`<div class="note warn"><p>${st.discord.problem}</p><button class="btn slim" data-go="discord">Fix it</button></div>`);
     if (st.version > 1 && !st.phone && !st.telegram && !st.discord) out.push(html`<div class="note warn"><h2>Cards have nowhere to go</h2><button class="btn slim" data-go="places">Choose where</button></div>`);
-    if (r || st.asked || st.looking) out.push(html`<div class="working" role="status"><b>${r ? 'Reviewing your game vs ' + r.opponent : 'Finding your game'}</b><div class="bar${r ? '' : ' search'}"><div style="width:${r ? Number(r.done) : 30}%"></div></div>${r && r.left ? html`<p class="soft small" style="margin-top:8px">${timeLeft(r.left)}</p>` : ''}${r && r.more ? html`<p class="soft small" style="margin-top:8px">${r.more === 1 ? '1 more game' : r.more + ' more games'} after this</p>` : ''}</div>`);
+    if (r || st.asked || st.looking) out.push(working());
     else if (st.said && Date.now() - st.said.at < 36e5) out.push(html`<div class="working" role="status"><p>${st.said.text.replace(/\n/g, '. ')}</p></div>`);
     if (latest) out.push(html`<div class="head"><h2>Latest game</h2><span class="soft small">${when(latest.at * 1000).replace(/^on /, '')}</span></div>${game(latest, true)}`);
+    var left = puzzles().filter(function (z) { return !z.state; }).length;
+    if (left) out.push(html`<ul class="list">${row(left === 1 ? '1 puzzle to solve' : left + ' puzzles to solve', 'From mistakes in your games', 'data-go="puzzles"')}</ul>`);
     if (st.version > 1) out.push(html`<div class="stack"><button class="btn ${latest ? 'tint' : ''}" data-do="ask" ${raw(r || st.asked || st.looking ? 'disabled' : '')}>${latest ? 'Check for a new game' : 'Review my last game'}</button></div>`);
     return html`${out}`;
   },
   games: function () {
-    if (!cards().length) return html`<h1>Games</h1><div class="empty">${ICON.pawn}<p>${old() ? 'Update your bot to see your games here.' : 'Your reviewed games will be listed here.'}</p></div>`;
-    return html`<h1>Games</h1><ul class="list">${cards().map(function (c) {
-      var them = c.me === 'white' ? 'black' : 'white';
-      return html`<li class="${c.result}"><button class="row" data-go="game" data-about="${c.id}"><i class="dot"></i><span><b>${c.players[them][0]}</b><small>${c.title}, ${when(c.at * 1000).replace(/^on /, '')}</small></span><span class="score">${c.accuracy[c.me]}%<small>${c.rating[c.me]}</small></span></button></li>`;
-    })}</ul><p class="soft small" style="margin:12px 4px">Your accuracy and estimated game rating. The last 20 games are kept.</p>`;
+    var add = newBot() ? html`<button class="btn tint slim add" data-go="past">${ICON.plus}Past game</button>` : '';
+    if (!G.length) return html`<div class="title"><h1>Games</h1>${add}</div>${working()}<div class="empty">${ICON.pawn}<p>${old() ? 'Update your bot to see your games here.' : 'Your reviewed games will be listed here.'}</p></div>`;
+    var by = SORTS[V.sort][1], list = kept(G).slice().sort(function (a, b) { return by(b) - by(a) || b.at - a.at; });
+    var pinned = list.filter(function (c) { return c.pinned; }), rest = list.filter(function (c) { return !c.pinned; }), stars = brilliants(kept(G)).length;
+    return html`<div class="title"><h1>Games</h1>${add}</div>${working()}
+      <div class="tools">${kinds()}<button class="sorter" data-do="sort" aria-label="Sort: ${SORTS[V.sort][0]}">${ICON.sort}<span>${SORTS[V.sort][0]}</span></button></div>
+      ${stars ? html`<ul class="list">${row(stars === 1 ? '1 brilliant move' : stars + ' brilliant moves', 'Your collection', 'data-go="brilliant"', html`<u class="badge brilliant still"><span>!!</span></u>`)}</ul>` : ''}
+      ${pinned.length ? html`<div class="head"><h2>Pinned</h2></div><ul class="list">${pinned.map(gameRow)}</ul>${rest.length ? html`<div class="head"><h2>${V.sort === 'new' ? 'Other games' : SORTS[V.sort][0]}</h2></div>` : ''}` : ''}
+      ${rest.length ? html`<ul class="list">${rest.slice(0, many).map(gameRow)}</ul>${moreButton(rest.length)}` : pinned.length ? '' : html`<div class="empty"><p>No ${V.kind} games here yet.</p></div>`}`;
+  },
+  past: function () {
+    var m = M.cache[M.month], out = [html`${top('Choose a past game')}${working()}`];
+    if (M.error) out.push(html`<p class="error" role="alert">${M.error}</p><div class="stack"><button class="btn tint" data-do="month" data-about="${M.month}">Try again</button></div>`);
+    else if (!m) out.push(html`<div class="empty"><p>Getting your games from chess.com</p></div>`);
+    else {
+      var at = M.months.indexOf(M.month), list = kept(m);
+      out.push(html`<div class="months"><button class="back" data-do="month" data-about="${M.months[at + 1]}" aria-label="Month before" ${raw(M.months[at + 1] ? '' : 'disabled')}>${ICON.back}</button><button class="pick" data-do="months">${monthName(M.month)}</button><button class="back" data-do="month" data-about="${M.months[at - 1]}" aria-label="Month after" ${raw(at > 0 ? '' : 'disabled')}>${ICON.next}</button></div>${kinds()}<p class="error" role="alert"></p>`);
+      out.push(list.length ? html`<ul class="list">${list.slice(0, many).map(function (g) {
+        var had = byId(g.id) || g.twin && byId(g.twin), q = (S.status.queue || []).indexOf(g.id);
+        return html`<li class="with ${g.result}"><div class="row">${ICON[kindOf(g)]}<span><b>${g.players[other(g)][0]}</b><small>${g.title}, ${day(g)}</small></span>
+          ${had ? html`<button class="btn tint slim" data-go="game" data-about="${had.id}">${had.accuracy[had.me]}%</button>` : q >= 0 ? html`<span class="soft small wait">${q ? 'Waiting' : 'Reviewing'}</span>` : html`<button class="btn slim" data-do="review" data-about="${g.id}">Review</button>`}</div></li>`;
+      })}</ul>${moreButton(list.length)}` : html`<div class="empty"><p>No ${V.kind === 'all' ? 'rapid or blitz' : V.kind} games in this month.</p></div>`);
+    }
+    return html`${out}`;
+  },
+  brilliant: function () {
+    var list = brilliants(kept(G));
+    return html`${top('Brilliant moves')}${kinds()}${list.length ? html`<div class="boards">${list.slice(0, many).map(function (x) {
+      return html`<button class="mini" data-go="game" data-about="${x.c.id}">${boardOf(x.b, x.c.me)}<b>${numbered(x.b.ply, x.b.san)}</b><small>vs ${x.c.players[other(x.c)][0]}, ${day(x.c)}</small></button>`;
+    })}</div>${moreButton(list.length)}` : html`<div class="empty"><p>None here yet. A brilliant move gives up material and is still one of the best.</p></div>`}`;
   },
   game: function () {
-    var c = cards().filter(function (x) { return x.id === extra; })[0];
+    var c = byId(extra);
     if (!c) return html`${top('Game')}<p class="lead">This game is no longer kept.</p>`;
-    return html`<div class="top"><button class="back" data-do="back" aria-label="Back">${ICON.back}</button><h2>vs ${c.players[c.me === 'white' ? 'black' : 'white'][0]}</h2></div>
-      ${c.picture ? html`<img class="picture" id="picture" alt="Review card: ${c.title}, your accuracy ${c.accuracy[c.me]}%" src="${PICTURES + c.id}.png">` : game(c, true)}
-      <div class="stack pair" style="margin-top:14px"><button class="btn" data-open="link:${c.link}">Lichess</button><button class="btn tint" data-open="link:${c.url}">chess.com</button></div>
+    var mine = (c.puzzles || []).length, stars = (c.brilliant || []).slice().sort(function (a, b) { return (b.by === c.me) - (a.by === c.me) || a.ply - b.ply; });
+    var waiting = (S.status.queue || []).indexOf(c.id) >= 0;
+    return html`<div class="top"><button class="back" data-do="back" aria-label="Back">${ICON.back}</button><h2>vs ${c.players[other(c)][0]}</h2>${c.pinned ? ICON.pin : ''}<button class="back" data-do="more" data-about="${c.id}" aria-label="Pin or delete this game">${ICON.more}</button></div>
+      ${c.picture ? html`<img class="picture" id="picture" alt="Review card: ${c.title}, your accuracy ${c.accuracy[c.me]}%" src="${PICTURES + c.id}.png${c.made ? '?' + c.made : ''}">` : game(c, true)}
+      ${mine ? html`<div class="stack" style="margin-top:14px"><button class="btn" data-go="puzzles" data-about="g:${c.id}">${mine === 1 ? 'Solve the puzzle from this game' : 'Solve ' + mine + ' puzzles from this game'}</button></div>` : ''}
+      <div class="stack pair" style="margin-top:${mine ? 10 : 14}px"><button class="btn tint" data-open="link:${c.link}">Lichess</button><button class="btn tint" data-open="link:${c.url}">chess.com</button></div>
+      ${stars.length ? html`<div class="head"><h2>${stars.length === 1 ? 'Brilliant move' : 'Brilliant moves'}</h2></div>${stars.map(function (b) { return html`<figure class="star">${boardOf(b, c.me)}<figcaption><b>${numbered(b.ply, b.san)}</b> ${b.by === c.me ? 'by you' : 'by ' + c.players[b.by][0]}</figcaption></figure>`; })}` : ''}
       ${c.learn.length ? html`<div class="head"><h2>${c.learn.length === 1 ? 'The move' : 'Moves'} to learn from</h2></div><ul class="list">${c.learn.map(function (l) {
         return html`<li class="learn"><b>${l.move}</b> <span class="soft">${l.kind.toLowerCase()}</span><p>Better: <b>${l.better}</b></p><p class="soft small">${l.from} became ${l.to}</p></li>`;
-      })}</ul>` : html`<p class="lead">Clean game: no mistakes, misses or blunders.</p>`}`;
+      })}</ul>` : html`<p class="lead">Clean game: no mistakes, misses or blunders.</p>`}
+      ${!c.made && newBot() ? html`<p class="lead">This review is from before puzzles and brilliant moves were kept.</p><p class="error" role="alert"></p><div class="stack" style="margin-top:12px"><button class="btn tint" data-do="reviewAgain" ${raw(waiting ? 'disabled' : '')}>${waiting ? 'Reviewing again' : 'Review again to get them'}</button></div>` : ''}`;
+  },
+  puzzles: function () {
+    var all = puzzles(), fresh = all.filter(function (z) { return !z.state; }).length;
+    if (!all.length) {
+      var bare = G.filter(function (c) { return !c.made; }).slice(0, 5);
+      return html`<h1>Puzzles</h1>${working()}<div class="empty">${ICON.pawn}<p>${old() ? 'Update your bot to get puzzles from your games.' : 'Every mistake in a reviewed game becomes a puzzle here: find the move you missed.'}</p></div><p class="error" role="alert"></p>
+        ${old() ? html`<div class="stack"><button class="btn" data-go="home">Go to the update</button></div>` : newBot() && bare.length && !S.status.reviewing ? html`<div class="stack"><button class="btn" data-do="makePuzzles">Make puzzles from ${bare.length === 1 ? 'my last game' : 'my last ' + bare.length + ' games'}</button></div><p class="soft small" style="text-align:center;margin-top:10px">Takes a minute or two per game.</p>` : ''}`;
+    }
+    return html`<div class="pztop">${trail.length ? html`<button class="back" data-do="back" aria-label="Back">${ICON.back}</button>` : ''}<h1>Puzzles</h1><button class="all" data-go="puzzlelist">${fresh ? fresh + ' to solve' : 'All ' + all.length}</button></div>
+      <div id="board"></div><div id="panel"></div>`;
+  },
+  puzzlelist: function () {
+    var all = puzzles();
+    return html`${top('All puzzles')}<p class="lead">${all.filter(function (z) { return z.state === 1; }).length} of ${all.length} solved at the first try.</p><div class="boards">${all.slice(0, many).map(function (z) {
+      return html`<button class="mini" data-go="puzzles" data-about="p:${z.key}">${raw(Board.html(z.p.fen, { side: z.c.me, squares: [z.p.last.slice(0, 2), z.p.last.slice(2, 4)] }))}<b>${{ 1: 'Solved', 2: 'Try again' }[z.state] || 'New'}</b><small>vs ${z.c.players[other(z.c)][0]}, ${day(z.c)}</small></button>`;
+    })}</div>${moreButton(all.length)}`;
   },
   settings: function () {
     return html`<h1>Settings</h1>
@@ -310,14 +424,152 @@ var PAGES = {
     return html`${top('About')}<p class="lead">Version ${S.version}</p>
       <div class="stack" style="margin-top:16px"><p>Postgame isn't made by or connected with chess.com, Lichess, Telegram, Discord or Cloudflare.</p>
       <p>There is no central server. Your phone talks to chess.com, Cloudflare, GitHub and your own bot.</p>
-      <p>Accuracy and move labels come from Stockfish and the formulas Lichess publishes, so they can differ from chess.com's. The game rating is an estimate.</p>
-      <p>Postgame is free software under the GNU General Public License, version 3, because it contains Stockfish. It also uses resvg (MPL 2.0), chess.js (BSD 2-Clause), Lichess opening names (CC0), and the Barlow and Onest typefaces (OFL 1.1).</p></div>
+      <p>Accuracy, move names and puzzles come from Stockfish and our own formulas, so they can differ from chess.com's. The game rating is an estimate.</p>
+      <p>Postgame is free software under the GNU General Public License, version 3, because it contains Stockfish. It also uses resvg (MPL 2.0), chess.js (BSD 2-Clause), Lichess opening names (CC0), the chess pieces by Colin M.L. Burnett (GPL 2 or later), and the Barlow and Onest typefaces (OFL 1.1).</p></div>
       <div class="stack"><button class="btn tint" data-open="source">Source code on GitHub</button></div>
       <details id="texts"><summary>Full licence texts</summary><pre></pre></details>`;
   }
 };
 var PICTURES = 'https://postgame.invalid/card/';
-var LIVE = ['home', 'games', 'settings', 'places', 'telegram', 'access', 'update'];
+var M = { month: '', months: [], cache: {}, error: '' }; // past games, by month
+function monthName(m) { var p = m.split('/'); return new Date(+p[0], p[1] - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }); }
+function month(name) {
+  M.error = '';
+  M.busy = true;
+  if (name) M.month = name;
+  many = 60;
+  if (here === 'past') { drawn = ''; draw(); }
+  return ask('past', name || '').then(function (text) {
+    var found = JSON.parse(text);
+    M.months = found.months.length ? found.months : found.month ? [found.month] : [];
+    M.cache[found.month] = found.games;
+    if (!name) M.month = found.month;
+  }, function (p) { M.error = p.message; }).then(function () { M.busy = false; if (here === 'past') { drawn = ''; draw(); } });
+}
+
+// ----- puzzles -----
+
+// Every mistake as a puzzle. state: 1 solved at the first try, 2 not yet, otherwise new.
+function puzzles() {
+  var out = [];
+  G.forEach(function (c) { (c.puzzles || []).forEach(function (p) { out.push({ c: c, p: p, key: c.id + ':' + p.ply, state: c.solved && c.solved[p.ply] || 0 }); }); });
+  return out;
+}
+var P = null, streak = []; // the puzzle on the board, and how the last ones went
+function nextPuzzle() {
+  var all = puzzles(), now = P && P.z.key, one = /^p:(.*)/.exec(extra || ''), from = /^g:(.*)/.exec(extra || '');
+  if (one && !P) return all.filter(function (z) { return z.key === one[1]; })[0] || all[0];
+  if (from) { // one after the other, until the game's last one
+    var mine = all.filter(function (z) { return z.c.id === from[1]; }), at = mine.map(function (z) { return z.key; }).indexOf(now);
+    if (mine[at + 1]) return mine[at + 1];
+    extra = null;
+  }
+  var others = all.filter(function (z) { return z.key !== now; });
+  return others.filter(function (z) { return !z.state; })[0] || others.filter(function (z) { return z.state === 2; })[0] || null;
+}
+function start(z) {
+  P = { z: z, step: 0, chess: new ChessJS.Chess(z.p.fen), failed: false, over: false };
+  var me = z.c.me === 'white' ? 'w' : 'b';
+  P.board = new Board(el('board'), z.c.me, function (square) {
+    var man = P.chess.get(square);
+    return man && man.color === me ? P.chess.moves({ square: square, verbose: true }).map(function (m) { return m.to; }).filter(function (t, i, all) { return all.indexOf(t) === i; }) : null;
+  }, tried);
+  P.board.set(z.p.fen);
+  P.board.last([z.p.last.slice(0, 2), z.p.last.slice(2, 4)], checked());
+  P.board.on = true;
+  panel('turn');
+}
+// The square of a king in check.
+function checked() {
+  if (!P.chess.isCheck()) return '';
+  var side = P.chess.turn(), found = '';
+  P.chess.board().forEach(function (r) { r.forEach(function (m) { if (m && m.type === 'k' && m.color === side) found = m.square; }); });
+  return found;
+}
+function tried(from, to) {
+  var all = P.chess.moves({ square: from, verbose: true }).filter(function (m) { return m.to === to; });
+  if (all.length > 1) { // a pawn on the last row
+    P.board.on = false;
+    return P.board.promote(to, P.chess.turn(), function (piece) { P.board.on = true; if (piece) answerWith(from + to + piece); else P.board.go(P.chess.fen()); });
+  }
+  answerWith(all[0].lan);
+}
+function put(uci) {
+  P.chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+  P.board.go(P.chess.fen(), uci);
+  P.board.last([uci.slice(0, 2), uci.slice(2, 4)], checked());
+}
+function note(state) { if (P.z.state !== state) { P.z.state = state; var s = {}; s[P.z.p.ply] = state; change(P.z.c.id, { solved: s }); } }
+function answerWith(uci) {
+  var me = P, step = P.z.p.steps[P.step], was = P.chess.fen(), last = P.board.squares;
+  P.board.on = false;
+  put(uci);
+  if (step.good.indexOf(uci) >= 0 || P.chess.isCheckmate()) {
+    P.found = P.step ? P.found : P.chess.history().pop();
+    P.board.sign(uci.slice(2, 4), 'right');
+    return follow();
+  }
+  P.board.sign(uci.slice(2, 4), 'wrong');
+  P.failed = true;
+  note(2);
+  panel('wrong', P.step === 0 && uci === P.z.p.played);
+  setTimeout(function () {
+    if (P !== me || P.over) return;
+    P.chess.undo();
+    P.board.sign('');
+    P.board.go(was);
+    P.board.last(last, checked());
+    P.board.on = true;
+  }, 900);
+}
+// After a right move: the opponent's reply, or the end.
+function follow() {
+  var me = P, reply = P.z.p.steps[P.step].reply;
+  if (!reply || P.chess.isGameOver()) return finish();
+  panel('right');
+  P.step++;
+  setTimeout(function () {
+    if (P !== me) return;
+    P.board.sign('');
+    put(reply);
+    if (P.show) return setTimeout(function () { if (P === me) solution(); }, 700);
+    P.board.on = true;
+    panel('turn');
+  }, 700);
+}
+function finish() {
+  P.over = true;
+  if (!P.failed) note(1);
+  streak = streak.concat(!P.failed).slice(-12);
+  panel('done');
+}
+function solution() {
+  P.show = P.failed = true;
+  P.board.on = false;
+  var uci = P.z.p.steps[P.step].good[0];
+  put(uci);
+  P.board.sign(uci.slice(2, 4), 'right');
+  follow();
+}
+function panel(state, same) {
+  var z = P.z, p = z.p, side = P.z.c.me === 'white' ? 'White' : 'Black', played = numbered(p.ply, p.san), out;
+  var king = html`<i class="king ${z.c.me === 'white' ? 'wK' : 'bK'}"></i>`;
+  if (state === 'turn') out = html`<div class="say2">${king}<div><strong>Your turn</strong><p>${P.step ? 'Find the next move for ' + side + '.' : html`You played <b>${played}</b> here. Find a better move for ${side}.`}</p></div></div>`;
+  if (state === 'right') out = html`<div class="say2 good"><i class="sign">✓</i><div><strong>Best move!</strong><p>Keep going.</p></div></div>`;
+  if (state === 'wrong') out = html`<div class="say2 bad"><i class="sign">✗</i><div><strong>${same ? "That's the move you played" : "That's not the move"}</strong><p>Try something else.</p></div></div>`;
+  if (state === 'done') {
+    var names = p.steps[0].good.map(function (u) { return new ChessJS.Chess(p.fen).move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }).san; });
+    var also = names.slice(1), more = nextPuzzle();
+    out = html`<div class="say2 ${P.failed ? '' : 'good'}"><i class="sign">${P.failed ? '✗' : '✓'}</i><div><strong>${P.failed ? 'Puzzle complete' : 'Solved!'}</strong><p>Best: <b>${numbered(p.ply, names[0])}</b>${also.length ? html`. Also good: ${also.join(', ')}` : ''}</p></div></div>
+      <p class="tale">Your ${p.san} (${p.kind.toLowerCase()}) went from ${p.from} to ${p.to}.</p>
+      ${more ? html`<button class="go" data-do="nextPuzzle">Next puzzle</button>` : html`<p class="tale">That was the last one. New puzzles come with your next games.</p>`}`;
+  }
+  el('panel').innerHTML = html`<div class="feedback" role="status">${out}</div>
+    <div class="links">${state === 'done' ? html`<button data-do="againPuzzle">Try again</button>${/lichess\.org/.test(z.c.link) ? html`<button data-open="link:${z.c.link}#${p.ply - 1}">Analyse on Lichess</button>` : ''}` : html`<button data-do="solution">View the solution</button>`}</div>
+    ${streak.length ? html`<div class="streak" aria-label="Last puzzles">${streak.map(function (ok) { return html`<i class="${ok ? 'ok' : 'no'}">${ok ? '✓' : '✗'}</i>`; })}</div>` : ''}
+    <button class="from" data-go="game" data-about="${z.c.id}">${ICON[kindOf(z.c)]}<span>From your game vs <b>${z.c.players[other(z.c)][0]}</b><small>${z.c.tc}, ${day(z.c)}</small></span>${ICON.next}</button>`.raw;
+}
+var LIVE = ['home', 'games', 'past', 'game', 'brilliant', 'settings', 'places', 'telegram', 'access', 'update'];
 var MAKERS = [
   [/xiaomi|redmi|poco/i, 'On your phone, also open app info, switch on Autostart, and set Battery saver to No restrictions.'],
   [/oppo|realme|oneplus/i, 'On your phone, also open app info, then Battery usage, and allow auto launch and background activity.'],
@@ -338,6 +590,16 @@ var READY = {
     };
   },
   game: function () { var p = el('picture'); if (p) p.onload = function () { p.className = 'picture auto'; }; },
+  past: function (first) { if (first && !M.busy && !M.error && !M.cache[M.month]) month(M.month); },
+  puzzles: function () {
+    P = null;
+    if (!el('board')) return;
+    var z = nextPuzzle();
+    if (z) start(z); else { // all solved: start over from the newest
+      z = puzzles()[0];
+      start(z);
+    }
+  },
   about: function () { el('texts').ontoggle = function () { el('texts').querySelector('pre').textContent = window.LICENCES || ''; }; }
 };
 
@@ -379,6 +641,48 @@ var DO = {
     refresh();
     if (S.on && !S.usage) go('access');
   },
+  closeSheet: function () { closeSheet(); },
+  undo: function () { var f = undo; el('toast').className = ''; undo = null; if (f) f(); },
+  kind: function (b) { V.kind = b.dataset.about; many = 60; phone.view(JSON.stringify(V)); load(); draw(); },
+  sort: function () {
+    sheet('Sort by', html`<ul class="list">${Object.keys(SORTS).map(function (k) { return html`<li><button class="row" role="radio" aria-checked="${V.sort === k ? 'true' : 'false'}" data-do="sortBy" data-about="${k}"><span><b>${SORTS[k][0]}</b></span><i class="ring"></i></button></li>`; })}</ul>`);
+  },
+  sortBy: function (b) { closeSheet(); V.sort = b.dataset.about; many = 60; phone.view(JSON.stringify(V)); load(); draw(); window.scrollTo(0, 0); },
+  showMore: function () { many += 60; drawn = ''; draw(); },
+  more: function (b) {
+    var c = byId(b.dataset.about);
+    sheet('vs ' + c.players[other(c)][0], html`<ul class="list">${row(c.pinned ? 'Unpin' : 'Pin to the top', '', 'data-do="pin" data-about="' + esc(c.id) + '"', ICON.pin)}${row('Delete', (c.puzzles || []).length ? 'Its puzzles go too' : '', 'data-do="remove" data-about="' + esc(c.id) + '"', html`<svg class="bin" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.500 7h15M9.500 7V4.500h5V7M6.500 7l.8 12.500h9.400L17.500 7"/></svg>`)}</ul>`);
+  },
+  pin: function (b) { closeSheet(); var c = byId(b.dataset.about), on = !c.pinned; change(c.id, { pinned: on }); toast(on ? 'Pinned' : 'Unpinned'); drawn = ''; draw(); },
+  remove: function (b) {
+    var id = b.dataset.about;
+    closeSheet();
+    change(id, { gone: true });
+    if (here === 'game') window.goBack(); else { drawn = ''; draw(); }
+    toast('Game deleted', function () { change(id, { gone: false }); drawn = ''; draw(); });
+  },
+  month: function (b) { var m = b.dataset.about; if (M.cache[m]) { M.month = m; many = 60; drawn = ''; draw(); } else month(m); },
+  months: function () {
+    sheet('Month', html`<ul class="list">${M.months.map(function (m) { return html`<li><button class="row" role="radio" aria-checked="${M.month === m ? 'true' : 'false'}" data-do="pickMonth" data-about="${m}"><span><b>${monthName(m)}</b></span><i class="ring"></i></button></li>`; })}</ul>`);
+  },
+  pickMonth: function (b) { closeSheet(); DO.month(b); },
+  review: function (b) { var id = b.dataset.about; job(b, 'Adding', function () { return ask('review', JSON.stringify({ id: id, month: M.month })); }, function () { toast('Your review takes a minute or two'); drawn = ''; draw(); soon(1500); }); },
+  reviewAgain: function (b) {
+    var c = byId(extra), d = new Date(c.at * 1000);
+    job(b, 'Adding', function () { return ask('review', JSON.stringify({ id: c.id, month: d.getUTCFullYear() + '/' + ('0' + (d.getUTCMonth() + 1)).slice(-2) })); }, function () { toast('Your review takes a minute or two'); drawn = ''; draw(); soon(1500); });
+  },
+  makePuzzles: function (b) {
+    var list = G.filter(function (c) { return !c.made; }).slice(0, 5);
+    job(b, 'Adding your games', function () {
+      return list.reduce(function (before, c) {
+        var d = new Date(c.at * 1000);
+        return before.then(function () { return ask('review', JSON.stringify({ id: c.id, month: d.getUTCFullYear() + '/' + ('0' + (d.getUTCMonth() + 1)).slice(-2) })); });
+      }, Promise.resolve());
+    }, function () { toast('The first puzzles come in a minute or two'); go('home'); soon(1500); });
+  },
+  nextPuzzle: function () { var z = nextPuzzle(); if (z) { start(z); el('board').scrollIntoView({ block: 'nearest' }); } },
+  againPuzzle: function () { start(P.z); },
+  solution: function () { if (!P.over && !P.show) { note(2); solution(); } },
   keep: function (b) { keep = !keep; b.setAttribute('aria-checked', keep); drawn = ''; },
   create: function () {
     key = cloudKey(phone.paste());

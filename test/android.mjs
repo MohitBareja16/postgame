@@ -84,8 +84,17 @@ async function main() {
   sh(`appops set ${APP} GET_USAGE_STATS allow`); if (API >= 33) sh(`pm grant ${APP} android.permission.POST_NOTIFICATIONS`); sh(`dumpsys deviceidle whitelist +${APP}`);
   await open(); await shows('Finish'); await tap('Finish'); await shows('Waiting for your next game'); ok(serving(), 'watching');
   await tap('Review my last game'); await shows('Won by checkmate', 150); await sleep(1); shot('5-home');
-  await js("go('game', JSON.parse(phone.state()).status.cards[0].id)"); await until('card picture shown', 20, () => js("document.getElementById('picture').naturalWidth===1080")); await sleep(1); shot('6-game');
+  await js("go('game', JSON.parse(phone.games())[0].id)"); await until('card picture shown', 20, () => js("document.getElementById('picture').naturalWidth===1080")); await sleep(1); shot('6-game');
   sh('input keyevent 4'); await sleep(1); ok((await text()).startsWith('Postgame'), 'back goes to the previous page');
+
+  // A past game, its puzzles, and the list of games.
+  await control('lost=1'); await js("go('games')"); await tap('Past game'); await shows('Lost by checkmate', 30); shot('6-past'); await js("[...document.querySelectorAll('.with')].find(e=>/Lost by/.test(e.textContent)).querySelector('.btn').click()"); await shows('Reviewing', 20);
+  await until('chosen game reviewed, with puzzles', 200, () => js("JSON.parse(phone.games()).some(c=>c.result==='loss'&&c.puzzles.length>0)")); await js("go('puzzles')"); await shows('Find a better move for White'); await sleep(1); shot('6-puzzle');
+  const at = async (s) => JSON.parse(await js(`(()=>{const b=document.querySelector('#board .cg').getBoundingClientRect(),d=devicePixelRatio,s='${s}';return JSON.stringify([(b.left+('abcdefgh'.indexOf(s[0])+.5)*b.width/8)*d,(b.top+(8.5-s[1])*b.width/8)*d])})()`)); const good = await js("JSON.parse(phone.games()).find(c=>c.result==='loss').puzzles[0].steps[0].good[0]");
+  const top = Number(screen().match(/class="android.webkit.WebView"[^>]*bounds="\[\d+,(\d+)\]/)[1]);
+  for (const s of [good.slice(0, 2), good.slice(2, 4)]) { const [x, y] = await at(s); sh(`input tap ${Math.round(x)} ${Math.round(y + top)}`); await sleep(1); }
+  await sleep(1); shot('6-solved'); const after = await text(); ok(/Solved!|Keep going|next move/.test(after), 'puzzle solved by tapping the board');
+  await js("phone.edit(JSON.parse(phone.games()).find(c=>c.result==='loss').id, '{\"pinned\":true}')"); sh(`am force-stop ${APP}`); await open(); await js("go('games')"); await shows('Pinned'); shot('6-list'); ok(JSON.parse(await js('phone.games()')).some((c) => c.pinned && c.solved), 'pin and solved puzzle kept after a restart');
 
   let pings = (await control()).pings;
   chess(); await sleep(6); await control('played=1'); await sleep(14); ok((await control()).pings === pings, 'still in chess.com: quiet'); home();

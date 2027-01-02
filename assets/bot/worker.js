@@ -226,6 +226,7 @@ export class Coach extends DurableObject {
       reviewing: job ? { opponent: job.opponent, done: Math.round(100 * share), more: queue.length - 1, left } : null,
       looking: !job && !!next && next - Date.now() < 100000, // for a game you just finished
       asked: !!this.read('asked'),
+      queue: queue.map((j) => j.id),
       nextIn: next ? Math.max(0, Math.round((next - Date.now()) / 1000)) : null,
       said: this.read('said', null),
       cards: this.read('cards', []).filter((x) => !since || (x.made || 0) > since),
@@ -256,7 +257,7 @@ export class Coach extends DurableObject {
     try {
       const found = await this.month(month);
       const games = found.games.map((g) => toJob(g, this.user())).sort((a, b) => b.end - a.end);
-      return { months: found.months, month: found.month, games: games.map(({ id, end, result, title, tc, me, players }) => ({ id, at: end, result, title, tc, me, players })) };
+      return { months: found.months, month: found.month, games: games.map(({ id, twin: other, end, result, title, tc, me, players }) => ({ id, twin: other, at: end, result, title, tc, me, players })) };
     } catch (err) {
       console.error(err);
       return { error: err.message };
@@ -269,9 +270,9 @@ export class Coach extends DurableObject {
     if (queue.some((j) => j.id === id)) return this.status();
     if (queue.length >= MAX_JOBS) return { error: `${MAX_JOBS} games are waiting already. Try again when some are done.` };
     try {
-      const game = MONTH.test(month) && (await this.month(month)).games.find((g) => gameId(g) === String(id));
+      const game = MONTH.test(month) && (await this.month(month)).games.find((g) => gameId(g) === String(id) || twin(g) === String(id));
       if (!game) return { error: "chess.com's list doesn't have that game." };
-      this.write('queue', [...this.read('queue', []), { ...toJob(game, this.user()), picked: true }]);
+      this.write('queue', [...this.read('queue', []), { ...toJob(game, this.user()), id: String(id), picked: true }]);
       this.write('said', null);
       await this.schedule();
     } catch (err) {

@@ -7,6 +7,12 @@ the chess.com app, and your own small bot reviews the game with Stockfish.
 
 **[Download Postgame.apk](https://github.com/MohitBareja16/postgame/releases/latest/download/Postgame.apk)** (Android 8 or later)
 
+In the app:
+
+- **Puzzles** from your own mistakes, on a Lichess-style board: find the move you missed.
+- **Brilliant moves**, each with its position, collected from all your games.
+- **Games** you can filter (blitz, rapid), sort, pin and delete. Any past game can be reviewed too.
+
 ## Set up
 Open the app and follow its four steps:
 

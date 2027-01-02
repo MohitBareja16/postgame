@@ -37,7 +37,7 @@ public class CardJob extends JobService {
                 boolean again = false;
                 long next = -1;
                 try {
-                    JSONObject status = new Bot(Store.of(CardJob.this).getString(Store.PING, "")).status();
+                    JSONObject status = Cards.status(CardJob.this);
                     Cards.take(CardJob.this, status, !MainActivity.visible);
                     // The bot says when it will next have something: soon while it reviews, later if chess.com is slow.
                     if (!status.isNull("nextIn") && status.has("nextIn")) next = Math.max(40, status.optLong("nextIn") + 40);

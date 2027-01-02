@@ -34,6 +34,16 @@ public class Tests {
     ok(Release.newer(rel.replace("github.com/MohitBareja16", "github.com/someone"), "1.9") == null, "file from another place: ignored");
     ok(Release.newer(rel.replace("Postgame.apk\",\"size", "Other.apk\",\"size"), "1.9") == null && Release.newer(rel.replace("v1.10\",\"body", "nightly\",\"body"), "1.9") == null, "release without the app, or with an odd name: ignored");
 
+    File f = File.createTempFile("library", ".json"); f.delete(); Library lib = new Library(f);
+    String two = "[{'id':'9','me':'white','made':200,'at':20},{'id':'8','me':'black','made':100,'at':10}]"; List<JSONObject> added = lib.merge(new JSONArray(two), 1000);
+    ok(added.size() == 2 && added.get(0).getString("id").equals("8") && lib.since() == 200 && lib.merge(new JSONArray(two), 1000).isEmpty(), "library: new cards once, oldest first");
+    lib.edit("9", new JSONObject("{'pinned':true,'solved':{'12':1}}"), 1000); lib.edit("9", new JSONObject("{'solved':{'14':2}}"), 1000); lib.edit("8", new JSONObject("{'gone':true}"), 1000); lib.edit("77", new JSONObject("{'pinned':true}"), 1000);
+    lib = new Library(f); ok(lib.shown().length() == 1 && lib.shown().getJSONObject(0).getJSONObject("solved").length() == 2 && lib.shown().getJSONObject(0).getBoolean("pinned"), "pin, puzzles and deletion survive a restart");
+    lib.edit("8", new JSONObject("{'gone':false}"), 1100); ok(lib.shown().length() == 2 && lib.purge(99999).isEmpty(), "deletion undone"); lib.edit("8", new JSONObject("{'gone':true}"), 1100);
+    ok(lib.purge(1200).isEmpty() && lib.purge(1800).get(0).equals("8") && lib.merge(new JSONArray(two), 1900).isEmpty() && !lib.has("8"), "deleted for good, and the bot's copy doesn't bring it back");
+    ok(lib.merge(new JSONArray("[{'id':'8','me':'black','made':300},{'id':'9','me':'white','made':301}]"), 2000).size() == 2 && lib.has("8") && lib.shown().getJSONObject(1).getBoolean("pinned"), "reviewed again on request: back, and pins kept");
+    try (FileWriter w = new FileWriter(f)) { w.write("[{"); } lib = new Library(f); ok(lib.shown().length() == 0 && lib.merge(new JSONArray(two), 1).size() == 2, "damaged file: starts again");
+
     String page = "https://github.com/MohitBareja16/postgame/releases/tag/v1.10"; ok(Release.newerPage(page, "1.9").getString("url").equals(apk) && Release.newerPage(page, "1.10") == null && Release.newerPage(null, "1.9") == null && Release.newerPage("https://github.com/login", "1.9") == null, "version also read from the release page");
 
     final Setup s = new Setup(new Setup.Files() { public InputStream open(String f) throws IOException { return new FileInputStream("assets/bot/" + f); } });
@@ -51,6 +61,8 @@ public class Tests {
     ok(fails(() -> new Bot(ping.replaceAll(".{4}$", "0000")).status()).startsWith("refused|"), "wrong key refused");
     ok(bot.settings("{\"phone\":true}").getBoolean("phone"), "settings are kept"); ok(fails(() -> bot.settings("{\"discord\":\"https://evil.example\"}")).startsWith("bot|That isn't a Discord"), "the bot's own message is shown");
     ok(bot.ask().getBoolean("asked"), "asks for a review"); ok(bot.picture("1") == null, "no such picture");
+    ctl("played=1"); JSONObject past = bot.past(""); String pick = past.getJSONArray("games").getJSONObject(0).getString("id"); ok(pick.equals("5000") && fails(() -> bot.past("nope")).startsWith("bot|No such"), "past games listed");
+    ok(bot.review(new JSONObject().put("id", pick).put("month", past.getString("month")).toString()).getJSONArray("queue").length() == 1 && fails(() -> bot.review("{\"id\":\"1\",\"month\":\"2026/01\"}")).startsWith("bot|chess.com's list"), "a past game is sent for review");
     String again = s.create("someone else", K, "", real(ping), P); JSONObject c = ctl(""); System.out.println("     " + c.getJSONArray("log").getString(1));
     ok(again.equals(ping) && new Bot(ping).status().getString("user").equals("PawnPusher"), "update: same address, username kept");
     ok(c.getJSONArray("log").getString(1).contains("no migration"), "update: storage untouched");

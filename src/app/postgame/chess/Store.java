@@ -21,6 +21,7 @@ final class Store {
     static final String OFF = "off";            // switched off by the person
     static final String STEP = "step";          // where the setup was left
     static final String STATUS = "status";      // the bot's last answer
+    static final String VIEW = "view";          // how the list of games is filtered and sorted
     static final String SEEN = "seen";          // end time of the newest game already shown or notified
     static final String LEFT = "left";          // last time chess.com was left
     static final String SENT = "sent";          // last time the bot was told

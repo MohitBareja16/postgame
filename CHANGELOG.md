@@ -1,5 +1,15 @@
 # Changes
 
+## 1.4
+- Puzzles from your own mistakes, in a new tab: find the move you missed, on a Lichess-style board
+- Your brilliant moves, each with its position, on the game's page and together in one collection
+- Review any past game: pick it by month under Games
+- The games list has blitz and rapid logos, a filter, and sorting by accuracy, game rating, opponent, brilliant moves or blunders
+- Pin your best games and delete the ones you don't want
+- Games are now kept on the phone for good, instead of only the last 20
+
+Update your bot after the app. Games reviewed earlier can be reviewed again to get their puzzles.
+
 ## 1.3
 - Every game now gets 8 times more engine work. A review takes one to two minutes, and the progress bar shows how long
 - Accuracy is much closer to chess.com's

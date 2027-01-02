@@ -96,9 +96,9 @@ public class MainActivity extends Activity {
 
     /** Card pictures come from the phone's own files. Anything else is refused. */
     private WebResourceResponse picture(String url) {
-        if (url.matches("\\Q" + PICTURES + "\\E\\d+\\.png")) {
+        if (url.matches("\\Q" + PICTURES + "\\E\\d+\\.png(\\?\\d+)?")) { // the number after ? changes when the card does
             try {
-                File file = Cards.picture(this, url.substring(PICTURES.length(), url.length() - 4));
+                File file = Cards.picture(this, url.substring(PICTURES.length(), url.indexOf(".png")));
                 if (file.exists()) return new WebResourceResponse("image/png", null, new FileInputStream(file));
             } catch (IOException | RuntimeException e) {
                 // Answered below.
@@ -257,6 +257,8 @@ public class MainActivity extends Activity {
                     .put("on", !s.getBoolean(Store.OFF, false))
                     .put("step", s.getString(Store.STEP, ""))
                     .put("status", status.isEmpty() ? null : new JSONObject(status))
+                    .put("library", Cards.library(context).stamp())
+                    .put("view", s.getString(Store.VIEW, ""))
                     .put("botVersion", botVersion)
                     .put("cloudKey", Store.hasCloudKey(context))
                     .put("usage", WatchService.allowed(context))
@@ -277,6 +279,27 @@ public class MainActivity extends Activity {
             } catch (JSONException e) {
                 return "{}";
             }
+        }
+
+        /** Every game that is kept. Long, so the pages only ask again when state().library has changed. */
+        @JavascriptInterface
+        public String games() {
+            return Cards.library(context).shown().toString();
+        }
+
+        /** Pins, deletes or brings back a game, or notes solved puzzles. See Library.edit. */
+        @JavascriptInterface
+        public void edit(String id, String patch) {
+            try {
+                Cards.library(context).edit(id, new JSONObject(patch), Cards.now());
+            } catch (IOException | JSONException e) {
+                android.util.Log.w("Postgame", "edit", e);
+            }
+        }
+
+        @JavascriptInterface
+        public void view(String how) {
+            Store.of(context).edit().putString(Store.VIEW, how).apply();
         }
 
         /** The card whose notification was tapped, once. */
@@ -373,13 +396,19 @@ public class MainActivity extends Activity {
                     keepScreenOn(false);
                 }
                 // A new bot starts with cards on this phone; the next page can change that.
-                return took(update ? bot().status() : bot().settings(new JSONObject().put("phone", true).put("user", s.getString(Store.USER, "")).toString()));
+                return took(update ? Cards.status(context) : bot().settings(new JSONObject().put("phone", true).put("user", s.getString(Store.USER, "")).toString()));
             }
             if (what.equals("link")) {
                 link(s, setup.link(a));
-                return took(bot().status());
+                return took(Cards.status(context));
             }
-            if (what.equals("status")) return took(bot().status());
+            if (what.equals("status")) return took(Cards.status(context));
+            if (what.equals("past")) return bot().past(a).toString();
+            if (what.equals("review")) {
+                JSONObject status = bot().review(a);
+                if (status.optBoolean("phone")) CardJob.schedule(context, 120);
+                return took(status);
+            }
             if (what.equals("ask")) {
                 JSONObject status = bot().ask();
                 if (status.optBoolean("phone")) CardJob.schedule(context, 90);

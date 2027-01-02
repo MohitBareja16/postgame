@@ -21,7 +21,22 @@ public class Bot {
 
     /** What the bot is doing and the latest cards. Bots from before version 2 only say that they are old. */
     public JSONObject status() throws Problem, IOException {
-        return read(Http.get(home + "/app/status", key));
+        return status(0);
+    }
+
+    /** The same, with only the cards made after this time. Bots from before version 5 send all they have. */
+    public JSONObject status(long since) throws Problem, IOException {
+        return read(Http.get(home + "/app/status" + (since > 0 ? "?since=" + since : ""), key));
+    }
+
+    /** The games of a month such as 2026/12, or of the newest one. */
+    public JSONObject past(String month) throws Problem, IOException {
+        return checked(read(Http.get(home + "/app/past" + (month.isEmpty() ? "" : "?month=" + month), key)));
+    }
+
+    /** Has any past game reviewed: { id, month }. */
+    public JSONObject review(String game) throws Problem, IOException {
+        return checked(read(Http.json("POST", home + "/app/review", key, game)));
     }
 
     public JSONObject ask() throws Problem, IOException {
@@ -30,7 +45,10 @@ public class Bot {
 
     /** Changes where cards go or whose games are reviewed. */
     public JSONObject settings(String patch) throws Problem, IOException {
-        JSONObject answer = read(Http.json("POST", home + "/app/settings", key, patch));
+        return checked(read(Http.json("POST", home + "/app/settings", key, patch)));
+    }
+
+    private static JSONObject checked(JSONObject answer) throws Problem {
         if (!answer.optString("error").isEmpty()) throw new Problem("bot", answer.optString("error"));
         return answer;
     }

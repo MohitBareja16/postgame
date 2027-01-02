@@ -33,7 +33,7 @@ p+p{margin-top:10px}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 
 /* tabs */
-#tabs{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;gap:6px;padding:8px 12px 12px;background:var(--page);border-top:1px solid var(--line)}
+#tabs{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;gap:2px;padding:8px 6px 12px;background:var(--page);border-top:1px solid var(--line)}
 #tabs button{flex:0 1 120px;display:grid;justify-items:center;gap:4px;font-size:13px;font-weight:550;color:var(--soft)}
 #tabs i{display:grid;place-items:center;width:60px;height:32px;border-radius:16px;transition:background .2s}
 #tabs svg{width:24px;height:24px}
@@ -70,6 +70,8 @@ p+p{margin-top:10px}
 .game{display:block;width:100%;border-radius:28px;overflow:hidden;text-align:center}
 .game:active{opacity:.92}
 .result{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 20px;background:#1F7A54;color:#fff;font-weight:650;text-align:left}
+.result .logo{width:30px;height:30px;border-radius:10px;margin-right:-2px}
+.result span{flex:1;min-width:0}
 .result small{font-size:14px;font-weight:500;white-space:nowrap}
 .loss .result{background:#A23E38}.draw .result{background:#55636A}
 .sides{display:grid;grid-template-columns:1fr 1fr}
@@ -101,6 +103,125 @@ button.row:active{background:var(--tint)}
 [aria-checked=true] .sw::after{background:var(--on);transform:translateX(19px) scale(1.4)}
 .empty{margin-top:60px;text-align:center;color:var(--soft)}
 .empty .pawn{width:72px;height:72px;margin:0 auto 14px;color:var(--tint)}
+
+/* the games list */
+.logo{flex:none;display:grid;place-items:center;width:40px;height:40px;border-radius:13px;background:#F4C542;color:#33270A}
+.logo svg{width:62%;height:62%;fill:currentColor;stroke:none}
+.logo.rapid{background:#3E8E4F;color:#fff}
+.logo.rapid svg{fill:none;stroke:currentColor;stroke-width:2.200}
+.title{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.title .add{padding:6px 16px 6px 12px;gap:6px}
+.title .add svg{width:20px;height:20px}
+.seg{display:flex;flex:1;padding:4px;border-radius:24px;background:var(--tint)}
+.seg button{flex:1 1 auto;display:flex;align-items:center;justify-content:center;gap:6px;min-height:40px;padding:0 10px;border-radius:20px;font-weight:600;font-size:15px;color:var(--soft)}
+.seg button[aria-pressed=true]{background:var(--top);color:var(--ink)}
+.seg .logo{width:22px;height:22px;border-radius:7px}
+.seg .logo svg{width:70%;height:70%}
+.tools{margin-top:16px}
+.sorter{display:flex;align-items:center;gap:8px;min-height:48px;margin:6px 0 -6px;padding:0 6px;font-weight:600;color:var(--go)}
+.sorter svg{width:22px;height:22px}
+.with{display:flex;align-items:stretch;box-shadow:inset 5px 0 0 var(--draw)}
+.with.win{box-shadow:inset 5px 0 0 var(--win)}.with.loss{box-shadow:inset 5px 0 0 var(--loss)}
+.with .row{flex:1;width:auto;min-width:0;padding-right:6px}
+.with div.row{padding-right:14px}
+.with .btn.slim{flex:none;min-height:44px;padding:6px 16px;font-size:15px}
+.dots{flex:none;width:44px;display:grid;place-items:center;color:var(--soft)}
+.dots:active{background:var(--tint)}
+.dots svg,.back .more{width:22px;height:22px}
+.pin{display:inline-block;width:17px;height:17px;margin:0 0 -2px 6px;color:var(--go);flex:none}
+.top .pin{margin:0;width:20px;height:20px}
+.top h2{flex:1;min-width:0}
+.wait{flex:none}
+h1+.seg{margin-top:16px}
+.months{display:flex;align-items:center;margin:0 -12px 12px}
+.months .pick{flex:1;min-height:48px;text-align:center;font-weight:650;font-size:18px}
+.back:disabled{opacity:.25}
+
+/* choices from the bottom */
+#sheet{position:fixed;inset:0;z-index:5;display:flex;align-items:flex-end;justify-content:center}
+#sheet .shade{position:absolute;left:0;top:0;width:100%;height:100%;background:rgba(0,0,0,.45);animation:fade .18s}
+#sheet .panel{position:relative;width:100%;max-width:560px;max-height:80vh;overflow-y:auto;padding:22px 20px 24px;border-radius:30px 30px 0 0;background:var(--page);animation:rise .22s cubic-bezier(.2,.8,.3,1)}
+#sheet .pin,#sheet .bin{width:24px;height:24px;margin:0;color:var(--ink)}
+@keyframes fade{from{opacity:0}}
+@keyframes rise{from{transform:translateY(60px);opacity:0}}
+.ring{flex:none;width:24px;height:24px;border-radius:50%;box-shadow:inset 0 0 0 2px var(--soft)}
+[aria-checked=true] .ring{box-shadow:inset 0 0 0 7px var(--go)}
+
+/* boards: Lichess's brown board and its usual pieces */
+.cg{position:relative;width:100%;padding-top:100%;background:repeating-conic-gradient(#b58863 0 25%,#f0d9b5 0 50%) 0 0/25% 25%;border-radius:4px}
+.cg .marks,.cg .men,.cg .over{position:absolute;left:0;top:0;width:100%;height:100%}
+.cg .over{pointer-events:none}
+.cg b,.cg .men i{position:absolute;left:0;top:0;width:12.5%;height:12.5%}
+.cg i{background-size:cover}
+.cg .men i{transition:transform .2s ease-in-out,opacity .18s;will-change:transform}
+.cg .gone{opacity:0}
+.cg .drag{transition:none!important;z-index:3}
+.wK{background-image:url(pieces/wK.svg)}.wQ{background-image:url(pieces/wQ.svg)}.wR{background-image:url(pieces/wR.svg)}.wB{background-image:url(pieces/wB.svg)}.wN{background-image:url(pieces/wN.svg)}.wP{background-image:url(pieces/wP.svg)}
+.bK{background-image:url(pieces/bK.svg)}.bQ{background-image:url(pieces/bQ.svg)}.bR{background-image:url(pieces/bR.svg)}.bB{background-image:url(pieces/bB.svg)}.bN{background-image:url(pieces/bN.svg)}.bP{background-image:url(pieces/bP.svg)}
+.cg .last{background:rgba(155,199,0,.41)}
+.cg .selected{background:rgba(20,85,30,.5)}
+.cg .check{background:radial-gradient(ellipse at center,rgba(255,0,0,1) 0%,rgba(231,0,0,1) 25%,rgba(169,0,0,0) 89%,rgba(158,0,0,0) 100%)}
+.cg .dest{background:radial-gradient(rgba(20,85,30,.5) 19%,rgba(0,0,0,0) 20%)}
+.cg .taken{background:radial-gradient(transparent 0%,transparent 79%,rgba(20,85,0,.3) 80%)}
+.cg .hover{background:rgba(20,85,30,.3)}
+.cg .brilliant:not(.badge){background:rgba(38,194,163,.55)}
+.cg em{position:absolute;pointer-events:none;font:700 10px/1 system-ui,sans-serif;color:#b58863}
+.cg .rank{right:2px;padding-top:2px}
+.cg .file{bottom:2px;padding-left:3px}
+.cg .rank:nth-of-type(4n+1),.cg .file:nth-of-type(4n+2){color:#f0d9b5}
+.badge{position:absolute;width:7.600%;height:0;padding-top:7.600%;border-radius:50%;text-decoration:none;color:#fff;background:#168226;font:800 clamp(11px,4.200vw,19px)/1 system-ui,sans-serif;box-shadow:0 1px 3px rgba(0,0,0,.45);letter-spacing:-.04em}
+.badge span{position:absolute;left:0;top:0;width:100%;height:100%;display:grid;place-items:center}
+.badge.brilliant{background:#1BA89C}
+.badge.wrong{background:#C32F2F}
+.badge.still{position:relative;flex:none;width:36px;height:36px;padding:0;font-size:19px}
+.star{margin:12px 0 0;padding:12px 12px 14px;border-radius:24px;background:var(--top)}
+.star figcaption{margin-top:12px;padding:0 6px}
+.boards{display:grid;grid-template-columns:1fr 1fr;gap:20px 14px;margin-top:18px}
+.mini{min-width:0}
+.mini .cg{margin-bottom:8px}
+.mini .cg em{display:none}
+.mini .badge{width:14%;padding-top:14%;font-size:13px}
+.mini>b,.mini small{display:block}
+.mini small{font-size:13px;line-height:1.35;color:var(--soft)}
+
+/* puzzles, in Lichess's colours */
+body[data-page=puzzles]{--page:#EDEBE9;--top:#FFFFFF;--tint:#DEDBD7;--ink:#4D4D4D;--soft:#787878;--line:#D9D9D9;--go:#5B8A22;--goTint:#DCE8CB;--goInk:#3D6410;background:var(--page);font-family:"Noto Sans",Roboto,system-ui,sans-serif}
+[data-dark] body[data-page=puzzles]{--page:#161512;--top:#262421;--tint:#302E2C;--ink:#BABABA;--soft:#999999;--line:#404040;--go:#7FA93F;--goTint:#36412A;--goInk:#D2E6B3}
+.at-puzzles{padding-top:10px}
+.pztop{display:flex;align-items:center;min-height:48px;margin:0 -8px 8px 0}
+.pztop .back{margin-left:-12px}
+.pztop h1{flex:1;font-size:22px;font-weight:600;letter-spacing:0}
+.pztop .all{min-height:48px;padding:0 8px;color:#3692E7;font-weight:600}
+html:not([data-dark]) .pztop .all,html:not([data-dark]) .links button{color:#1566B0}
+#board{margin:0 -20px;touch-action:none;cursor:pointer}
+#board .cg{border-radius:0}
+.feedback{margin:0 -20px;background:var(--top);box-shadow:0 1px 2px rgba(0,0,0,.18)}
+.say2{display:flex;align-items:center;gap:16px;min-height:100px;padding:16px 20px}
+.say2 strong{display:block;font-size:21px;font-weight:600;line-height:1.25}
+.say2 p{margin-top:2px;font-size:15.500px;line-height:1.4}
+.say2 b,.from b{font-weight:700}
+.king{flex:none;width:58px;height:58px;background-size:cover}
+.sign{flex:none;width:52px;text-align:center;font:400 50px/1 system-ui,sans-serif;color:#C33}
+.good .sign{color:#629924}
+.good strong{color:#4B7A14}.bad strong{color:#B32D2D}
+[data-dark] .good strong{color:#8CBF48}[data-dark] .bad strong{color:#EE7A7A}
+.tale{margin-top:-4px;padding:0 20px 16px;color:var(--soft);font-size:15px}
+.tale+.tale{margin-top:-8px}
+.go{display:block;width:100%;min-height:58px;background:#4E7D14;color:#fff;font-size:18px;font-weight:600;text-align:center}
+.go:active{background:#426A10}
+.links{display:flex;justify-content:center;gap:8px;margin-top:6px}
+.links button{min-height:48px;padding:0 14px;color:#3692E7;font-weight:600;font-size:15px}
+.streak{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 14px}
+.streak i{width:28px;height:28px;border-radius:3px;display:grid;place-items:center;font:700 15px/1 system-ui,sans-serif;color:#fff;background:#4E7D14}
+.streak .no{background:#B32D2D}
+.from{display:flex;align-items:center;gap:12px;width:100%;min-height:64px;padding:10px 14px;border-radius:6px;background:var(--top)}
+.from span{flex:1;min-width:0}
+.from small{display:block;font-size:14px;color:var(--soft)}
+.from>svg{width:20px;height:20px}
+.promote{position:absolute;left:0;top:0;width:100%;height:100%;z-index:4;background:rgba(22,21,18,.7)}
+.promote button{position:absolute;width:12.5%;height:12.5%;border-radius:50%;background:#B0B0B0;box-shadow:inset 0 0 12px 3px #808080}
+.promote button:active{background:#D59020}
+.promote i{display:block;width:100%;height:100%}
 
 /* inner pages */
 .top{display:flex;align-items:center;gap:8px;min-height:48px;margin:-8px 0 16px -12px}
@@ -143,7 +264,9 @@ details li{margin:6px 0}
 .learn{padding:16px 20px}
 .learn p{margin-top:2px}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;font:450 12px/1.5 Onest,sans-serif;color:var(--soft)}
-#toast{position:fixed;left:20px;right:20px;bottom:28px;margin:0 auto;max-width:420px;padding:14px 20px;border-radius:20px;background:var(--ink);color:var(--page);font-weight:550;text-align:center;opacity:0;transform:translateY(16px);transition:opacity .2s,transform .2s;pointer-events:none}
+#toast button{min-height:44px;margin:-10px -10px -10px 0;padding:0 14px;font-weight:700;color:var(--page);text-decoration:underline}
+#toast.ask{display:flex;justify-content:space-between;align-items:center;pointer-events:auto;text-align:left}
+#toast{position:fixed;z-index:6;left:20px;right:20px;bottom:28px;margin:0 auto;max-width:420px;padding:14px 20px;border-radius:20px;background:var(--ink);color:var(--page);font-weight:550;text-align:center;opacity:0;transform:translateY(16px);transition:opacity .2s,transform .2s;pointer-events:none}
 body.tabbed #toast{bottom:104px}
 #toast.show{opacity:1;transform:none}
 .welcome{padding-top:8px}

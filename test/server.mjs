@@ -32,6 +32,7 @@ async function boot(name) {
         S.tg.push(method);
         return J({ ok: true, result: method === 'getMe' ? { username: token.includes(OLD) ? 'Old_bot' : 'Pawn_bot' } : { message_id: S.tg.length } });
       }
+      if (u.pathname.endsWith('/games/archives')) { const d = new Date(); return J({ archives: [`https://api.chess.com/pub/player/x/games/${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, '0')}`] }); }
       if (u.host === 'api.chess.com') { const d = new Date(); return u.pathname.endsWith(`${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, '0')}`) ? J({ games: S.games }) : J({}, 404); }
       if (u.host === 'lichess.org') return J({ id: 'abcd1234' });
       if (u.host === 'discord.com') { if (q.method === 'GET') return J({ name: 'chess room' }); S.dc.push(1); return J({ id: 1 }); }
@@ -78,6 +79,7 @@ http.createServer(async (q, r) => {
           S.mf = new Miniflare({ modules: true, script: "export default { fetch: () => new Response('Chess bot is running.') }" });
           S.legacyKey = hash(`ping:${OLD}`).slice(0, 32);
         } else if (k === 'played') S.games.push(game());
+        else if (k === 'lost') S.games.push({ ...game(), pgn: game().pgn.replace('1-0"]', '0-1"]').replace(MOVES, '1. e4 e5 2. Nf3 Nc6 3. Bc4 Nd4 4. Nxe5 Qg5 5. Nxf7 Qxg2 6. Rf1 Qxe4+ 7. Be2 Nf3# 0-1'), white: { username: 'PawnPusher', rating: 1412, result: 'checkmated' }, black: { username: 'quiet_bishop', rating: 1430, result: 'win' } });
         else S[k] = k === 'scripts' ? JSON.parse(v) : v;
       }
       o = { log: S.log, sub: S.sub, tg: S.tg, dc: S.dc.length, pings: S.pings, legacyKey: S.legacyKey, hashes: Object.fromEntries(Object.entries(S.scripts).map(([k, v]) => [k, v.files?.map((f) => `${f.name} ${hash(f.data)}`)])) };
@@ -91,7 +93,7 @@ http.createServer(async (q, r) => {
       if (S.down-- > 0 || sub !== S.sub) { r.writeHead(404); r.end('no such address yet'); return; }
       if (rest[0] === 'ping') S.pings++;
       const key = q.headers['x-postgame-key'];
-      const a = await S.mf.dispatchFetch(`https://${name}.${sub}.workers.dev/${rest.join('/')}`, { method: q.method, headers: key ? { 'X-Postgame-Key': key } : {}, body: q.method === 'POST' ? body : undefined });
+      const a = await S.mf.dispatchFetch(`https://${name}.${sub}.workers.dev/${rest.join("/")}${u.search}`, { method: q.method, headers: key ? { 'X-Postgame-Key': key } : {}, body: q.method === 'POST' ? body : undefined });
       r.writeHead(a.status, { 'content-type': a.headers.get('content-type') || 'text/plain' });
       r.end(Buffer.from(await a.arrayBuffer()));
       return;
