@@ -13,7 +13,7 @@ import bookText from './book.txt';
 //
 // Sleeps until it is woken. Two things wake it:
 //   - the phone calling /ping/<key> when you leave the chess.com app
-//   - asking for a review, in the app or with the button in Telegram
+//   - asking for a review, in the app or with the button in Telegram. The app can ask for any past game.
 // It then fetches your game list, analyses new rapid/blitz games with Stockfish and sends you
 // a card for each. After a ping it looks a few times, then goes back to sleep.
 //
@@ -36,7 +36,7 @@ import bookText from './book.txt';
 // Bots made before version 2 have TELEGRAM_TOKEN (secret) instead of APP_KEY; both work.
 // Winning chances and game phases follow the formulas Lichess publishes.
 
-const VERSION = 4;         // raise this with every change, so the app offers the update
+const VERSION = 5;         // raise this with every change, so the app offers the update
 const CHESS_API = 'https://api.chess.com/pub/player/';
 const BUTTON = '♟ Analyse my last game';
 const LOOKS = [2, 25];            // seconds after a ping
@@ -50,7 +50,8 @@ const PACE = 700;                 // milliseconds per position, until the bot ha
 const SOURCES = ['', '/pgn'].flatMap((format) => REGIONS.map((region) => region + format));
 const TAIL = 40;                  // newest games to read from a month
 const MAX_JOBS = 10;
-const KEEP = 20;                  // cards kept for the app
+const KEEP = 30;                  // newest cards kept here; the app keeps its own copy of every card
+const PUZZLES = 6;                // most puzzles made from one game
 
 export default {
   async fetch(request, env, ctx) {
@@ -70,7 +71,9 @@ export default {
     if (url.pathname.startsWith('/app/')) {
       if (!(await coach.knows('ping', request.headers.get('X-Postgame-Key')))) return new Response('Forbidden', { status: 403 });
       const what = url.pathname.slice(5);
-      if (what === 'status') return Response.json(await coach.status());
+      if (what === 'status') return Response.json(await coach.status(Number(url.searchParams.get('since') || 0)));
+      if (what === 'past') return Response.json(await coach.past(url.searchParams.get('month')));
+      if (what === 'review' && request.method === 'POST') return Response.json(await coach.review(await request.json()));
       if (what === 'ask' && request.method === 'POST') return Response.json(await coach.ask());
       if (what === 'settings' && request.method === 'POST') return Response.json(await coach.settings(await request.json(), url.origin));
       const png = what.match(/^card\/(\d+)\.png$/) && (await coach.picture(what.match(/\d+/)[0]));
@@ -93,6 +96,17 @@ export class Scout extends DurableObject {
     return { games: lists.flatMap((l) => l.games).filter(wanted), fresh: lists[0].fresh };
   }
 
+  // A whole month, and which months there are.
+  async past(user, month) {
+    const r = await fetch(`${CHESS_API}${user}/games/archives`, { headers: agent(user) });
+    const months = r.ok ? (await r.json()).archives.map((u) => u.split('/').slice(-2).join('/')).reverse() : [];
+    const games = month || months.length ? (await monthGames(user, month || months[0], '', true)).games : [];
+    return { months, month: month || months[0] || null, games: games.filter(wanted) };
+  }
+
+  // Finds the good moves in a position where the player went wrong.
+  solve(played, side) { return this.turn(() => solve(played, side)); }
+
   // Evaluates some of a game's positions. `line` has each move and the position before it.
   weigh(line, plies, ending) {
     const work = async () => {
@@ -100,7 +114,11 @@ export class Scout extends DurableObject {
       for (const ply of [...plies].reverse()) found.unshift(await weigh(line, ply, ending, !found.length)); // what follows helps to judge what came before
       return found;
     };
-    // Scouts can end up in the same process, where they share one engine: take turns.
+    return this.turn(work);
+  }
+
+  // Scouts can end up in the same process, where they share one engine: take turns.
+  turn(work) {
     const turn = (queueForEngine || Promise.resolve()).catch(() => {}).then(work);
     queueForEngine = turn;
     return turn;
@@ -180,8 +198,8 @@ export class Coach extends DurableObject {
     for (const key of ['owner', 'note', 'taps']) this.ctx.storage.kv.delete(key);
   }
 
-  // Everything the app shows.
-  async status() {
+  // Everything the app shows. Only cards made after `since` (seconds) are included.
+  async status(since = 0) {
     const c = this.config();
     const queue = this.read('queue', []);
     const job = queue[0];
@@ -190,7 +208,7 @@ export class Coach extends DurableObject {
     const total = job?.moves ? job.moves.length + 1 : 60;
     const done = job?.evals ? job.evals.filter(Boolean).length : 0;
     // How long it will take: first from earlier games, then from how fast this one is going.
-    const spent = job?.began ? Date.now() - job.began : 0, real = done / total;
+    const spent = job?.began ? Date.now() - job.began : 0, real = (0.92 * done) / total; // the rest is for its puzzles
     const whole = real > 0.1 ? spent / real : total * this.read('pace4', PACE);
     const share = Math.max(real, Math.min(0.95, spent / whole));
     const left = Math.ceil((whole * (1 - share)) / 1000) + 3;
@@ -210,9 +228,59 @@ export class Coach extends DurableObject {
       asked: !!this.read('asked'),
       nextIn: next ? Math.max(0, Math.round((next - Date.now()) / 1000)) : null,
       said: this.read('said', null),
-      cards: this.read('cards', []),
+      cards: this.read('cards', []).filter((x) => !since || (x.made || 0) > since),
     };
   }
+
+  // ----- past games -----
+
+  // The Scout whose copy of the newest month was asked for last: its list has the games reviewed so far,
+  // and the sources that are resting for the next game are left alone.
+  keeper(month) {
+    const touched = this.read('touched', {});
+    const [source] = Object.keys(touched).filter((key) => key.endsWith(` ${month}`) && !key.includes('/pgn ')).sort((a, b) => touched[b] - touched[a]);
+    return source ? source.split(' ')[0] : 'weur';
+  }
+  async month(month) {
+    const now = monthOf(new Date());
+    const region = this.keeper(now);
+    const scout = this.env.SCOUT.get(this.env.SCOUT.idFromName(region), { locationHint: region });
+    const found = await scout.past(this.user(), month);
+    if (found.month === now) this.write('touched', { ...this.read('touched', {}), [`${region} ${now}`]: nowSeconds() });
+    return found;
+  }
+
+  // A month of games to choose from, newest first.
+  async past(month) {
+    if (month && !MONTH.test(month)) return { error: 'No such month.' };
+    try {
+      const found = await this.month(month);
+      const games = found.games.map((g) => toJob(g, this.user())).sort((a, b) => b.end - a.end);
+      return { months: found.months, month: found.month, games: games.map(({ id, end, result, title, tc, me, players }) => ({ id, at: end, result, title, tc, me, players })) };
+    } catch (err) {
+      console.error(err);
+      return { error: err.message };
+    }
+  }
+
+  // Reviews one game from the past. Its card goes to the app only.
+  async review({ id, month }) {
+    const queue = this.read('queue', []);
+    if (queue.some((j) => j.id === id)) return this.status();
+    if (queue.length >= MAX_JOBS) return { error: `${MAX_JOBS} games are waiting already. Try again when some are done.` };
+    try {
+      const game = MONTH.test(month) && (await this.month(month)).games.find((g) => gameId(g) === String(id));
+      if (!game) return { error: "chess.com's list doesn't have that game." };
+      this.write('queue', [...this.read('queue', []), { ...toJob(game, this.user()), picked: true }]);
+      this.write('said', null);
+      await this.schedule();
+    } catch (err) {
+      console.error(err);
+      return { error: err.message };
+    }
+    return this.status();
+  }
+
   picture(id) { return this.read(`png:${id}`, null); }
 
   // ----- Telegram -----
@@ -332,7 +400,7 @@ export class Coach extends DurableObject {
     this.finish(job);
     await this.tidy();
     this.write('said', { text: `No review for your game vs ${job.opponent}. ${err.message}`, at: Date.now() });
-    if (this.talks() && !(told.id === job.id && told.telegram)) {
+    if (this.talks() && !job.picked && !(told.id === job.id && told.telegram)) {
       await this.say(`<b>No review for your game vs ${escape(job.opponent)}</b>\n${escape(err.message)}`, { reply_markup: links({ 'Open on chess.com': job.url }) }).catch(console.error);
     }
   }
@@ -377,7 +445,7 @@ export class Coach extends DurableObject {
       return;
     }
 
-    if (fresh.length) return void await this.note(`Reviewing your game vs <b>${escape(toJob(latest, user).opponent)}</b>\nReady in less than a minute.`);
+    if (fresh.length) return void await this.note(`Reviewing your game vs <b>${escape(toJob(latest, user).opponent)}</b>\nReady in a minute or two.`);
     if (queue.length) return void await this.note('Still reviewing. Your card is on its way.');
     const extra = last?.id ? { reply_parameters: { message_id: last.id, allow_sending_without_reply: true } } : {};
     if (waiting) {
@@ -465,23 +533,49 @@ export class Coach extends DurableObject {
     }
     const link = (await importToLichess(job)) || `${this.read('origin')}/g/${job.id}`;
     const stats = summarise(job);
+    const puzzles = await this.puzzles(job, stats);
     let png = null;
     try {
       png = await draw(card(job, stats));
     } catch (err) {
       console.error('card failed', err);
     }
-    await this.keep(job, stats, link, png);
-    await this.deliver(job, stats, link, png);
-    this.write('last', { ...this.read('last', {}), at: Date.now() });
+    await this.keep(job, stats, link, png, puzzles);
+    if (!job.picked) {
+      await this.deliver(job, stats, link, png);
+      this.write('last', { ...this.read('last', {}), at: Date.now() });
+    }
     this.finish(job);
   }
 
+  // Your mistakes as puzzles: the position before, and what would have been good there.
+  async puzzles(job, stats) {
+    const mine = job.me === 'white' ? 0 : 1;
+    const wrong = stats.ratings.map((x, i) => ({ ...x, i })).filter((x) => x.i % 2 === mine && ['Mistake', 'Miss', 'Blunder'].includes(x.name))
+      .sort((a, b) => b.lost - a.lost).slice(0, PUZZLES).sort((a, b) => a.i - b.i);
+    const made = [];
+    const help = async (region) => {
+      const scout = this.env.SCOUT.get(this.env.SCOUT.idFromName(region), { locationHint: region });
+      for (let x; (x = wrong.shift());) {
+        const { i, name } = x, m = job.moves[i];
+        const steps = await scout.solve(job.moves.slice(0, i).map((y) => y.uci), mine ? -1 : 1);
+        if (steps && !steps[0].good.includes(m.uci)) {
+          made.push({ ply: i + 1, kind: name, fen: m.fen, last: i ? job.moves[i - 1].uci : '', played: m.uci, san: m.san, from: show(job.evals[i], mine), to: show(job.evals[i + 1], mine), steps });
+        }
+      }
+    };
+    // A card without puzzles is better than no card.
+    await Promise.all(REGIONS.map((region) => help(region).catch((err) => console.warn('puzzle', err))));
+    return made.sort((a, b) => a.ply - b.ply);
+  }
+
   // Saved for the app, newest first.
-  async keep(job, stats, link, png) {
+  async keep(job, stats, link, png, puzzles) {
     const meta = {
       id: job.id, at: job.end || nowSeconds(), result: job.result, title: job.title, tc: job.tc, moves: Math.ceil(job.moves.length / 2), me: job.me,
       players: job.players, accuracy: stats.accuracy, rating: stats.level, learn: lessons(job, stats), link, url: job.url, picture: !!png,
+      made: nowSeconds(), picked: !!job.picked, count: stats.count, puzzles,
+      brilliant: stats.ratings.flatMap((x, i) => (x.name === 'Brilliant' ? [{ ply: i + 1, by: i % 2 ? 'black' : 'white', fen: job.moves[i].after, uci: job.moves[i].uci, san: job.moves[i].san }] : [])),
     };
     const cards = [meta, ...this.read('cards', []).filter((c) => c.id !== job.id)];
     for (const old of cards.splice(KEEP)) this.ctx.storage.kv.delete(`png:${old.id}`);
@@ -539,9 +633,36 @@ async function weigh(line, ply, ending, first) {
   return found;
 }
 
+// The right moves, step by step: [{ good: [uci, ...], reply: uci }, ...]. The first step takes every move that is
+// about as good as the best. It goes on after the opponent's reply for as long as only one move is right.
+async function solve(played, side) {
+  const steps = [];
+  const line = [...played];
+  const chess = new Chess();
+  for (const uci of line) chess.move(uci);
+  while (steps.length < 3) {
+    const width = steps.length ? 2 : 6;
+    const { lines } = await search(line, NODES, null, !steps.length, width);
+    const value = lines.map((l) => winPercent(asCp(l) * side));
+    const good = lines.filter((_, i) => value[0] - value[i] < 4).map((l) => l.pv[0]);
+    const clear = good.length === 1 && (lines.length < 2 || value[0] - value[1] >= 10);
+    if (steps.length ? !clear || lines.length < 2 : good.length === 6) break; // nothing to find here
+    steps.push({ good });
+    const [move, reply] = lines[0].pv;
+    chess.move(move);
+    if (!clear || !reply || chess.isGameOver()) break;
+    chess.move(reply);
+    if (chess.isGameOver()) break;
+    steps.at(-1).reply = reply;
+    line.push(move, reply);
+  }
+  if (steps.length) delete steps.at(-1).reply;
+  return steps.length ? steps : null;
+}
+
 let engine = null;
 
-async function search(moves, nodes, only, clear) {
+async function search(moves, nodes, only, clear, width = 1) {
   if (!engine) {
     const fresh = { hear: () => {} };
     fresh.send = await createEngine(stockfish, (line) => fresh.hear(line));
@@ -552,15 +673,23 @@ async function search(moves, nodes, only, clear) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { engine = null; reject(new Error('the engine stopped responding.')); }, 60000);
     let score = { cp: 0 };
+    const lines = [];
     engine.hear = (line) => {
       const s = line.match(/ score (cp|mate) (-?\d+)\b(?! (?:upper|lower)bound)/);
-      if (s) score = { [s[1]]: black ? -s[2] : +s[2] }; // always from White's side
+      if (s) { // always from White's side
+        const found = { [s[1]]: black ? -s[2] : +s[2] };
+        const rank = Number((line.match(/ multipv (\d+)/) || [])[1] || 1);
+        if (rank === 1) score = found;
+        if (width > 1) lines[rank - 1] = { ...found, pv: line.split(' pv ')[1]?.split(' ') || [] };
+      }
       const b = line.match(/^bestmove (\S+)/);
       if (!b) return;
       clearTimeout(timer);
-      resolve({ ...score, best: b[1] });
+      if (width > 1) engine.send('setoption name MultiPV value 1');
+      resolve({ ...score, best: b[1], ...(width > 1 ? { lines: lines.filter((l) => l?.pv.length) } : {}) });
     };
     if (clear) engine.send('ucinewgame');
+    if (width > 1) engine.send(`setoption name MultiPV value ${width}`);
     engine.send(`position startpos${moves.length ? ` moves ${moves.join(' ')}` : ''}`);
     engine.send(`go nodes ${nodes}${only ? ` searchmoves ${only.join(' ')}` : ''}`);
   });
@@ -724,21 +853,23 @@ function summarise(job) {
   return { ratings, count, phase, accuracy: total, level: { white: level('white'), black: level('black') }, acpl: { white: mean(loss.white), black: mean(loss.black) } };
 }
 
+// An evaluation in words, seen by White (0) or Black (1).
+function show(e, side) {
+  const s = side ? -1 : 1;
+  if (e.won) return 'checkmate';
+  if (e.mate !== undefined) return e.mate * s > 0 ? `mate in ${Math.abs(e.mate)}` : `getting mated in ${Math.abs(e.mate)}`;
+  return ((e.cp * s > 0 ? '+' : '') + ((e.cp * s) / 100).toFixed(1)).replace('-', '\u2212');
+}
+
 // Up to three moves that cost the most, in the order they were played.
 function lessons(job, stats) {
   const mine = job.me === 'white' ? 0 : 1;
-  const show = (e) => {
-    const s = mine ? -1 : 1;
-    if (e.won) return 'checkmate';
-    if (e.mate !== undefined) return e.mate * s > 0 ? `mate in ${Math.abs(e.mate)}` : `getting mated in ${Math.abs(e.mate)}`;
-    return ((e.cp * s > 0 ? '+' : '') + ((e.cp * s) / 100).toFixed(1)).replace('-', '\u2212');
-  };
   return stats.ratings.map((x, i) => ({ ...x, i }))
     .filter((x) => x.i % 2 === mine && ['Mistake', 'Miss', 'Blunder'].includes(x.name))
     .sort((a, b) => b.lost - a.lost).slice(0, 3).sort((a, b) => a.i - b.i)
     .map(({ i, name }) => ({
       ply: i + 1, kind: name, move: `${Math.floor(i / 2) + 1}${mine ? '...' : '.'} ${job.moves[i].san}`,
-      better: new Chess(job.moves[i].fen).move(job.evals[i].best).san, from: show(job.evals[i]), to: show(job.evals[i + 1]),
+      better: new Chess(job.moves[i].fen).move(job.evals[i].best).san, from: show(job.evals[i], mine), to: show(job.evals[i + 1], mine),
     }));
 }
 
@@ -876,16 +1007,19 @@ const monthOf = (d) => `${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padS
 
 const wanted = (g) => g.rules === 'chess' && ['rapid', 'blitz'].includes(g.time_class) && g.pgn && gameId(g);
 
-async function monthGames(user, month, format) {
+const MONTH = /^20\d\d\/(0[1-9]|1[0-2])$/;
+const agent = (user) => ({ 'User-Agent': `postgame-bot/5 (github.com/MohitBareja16/postgame; username: ${user})`, Accept: '*/*' });
+
+async function monthGames(user, month, format, all) {
   const r = await fetch(`${CHESS_API}${user}/games/${month}${format ? `/${format}` : ''}`, {
-    headers: { 'User-Agent': `postgame-bot/3 (github.com/MohitBareja16/postgame; username: ${user})`, Accept: '*/*' },
+    headers: agent(user),
   });
   if (r.status === 404) return { games: [], fresh: true };
   if (!r.ok) throw new Error(`chess.com answered HTTP ${r.status}. Try again in a minute.`);
   const age = Date.now() - Date.parse(r.headers.get('last-modified')); // NaN if it isn't said
   const fresh = !['HIT', 'STALE', 'UPDATING'].includes(r.headers.get('cf-cache-status')) && !(age > 30000);
   const text = await r.text();
-  return { games: format ? pgnGames(text) : newestGames(text), fresh };
+  return { games: all ? JSON.parse(text).games || [] : format ? pgnGames(text) : newestGames(text), fresh };
 }
 
 // The other format: PGN, newest game first. Turned into what the usual list would say.
