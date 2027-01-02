@@ -148,7 +148,7 @@ h1+.seg{margin-top:16px}
 [aria-checked=true] .ring{box-shadow:inset 0 0 0 7px var(--go)}
 
 /* boards: Lichess's brown board and its usual pieces */
-.cg{position:relative;width:100%;padding-top:100%;background:repeating-conic-gradient(#b58863 0 25%,#f0d9b5 0 50%) 0 0/25% 25%;border-radius:4px}
+.cg{position:relative;width:100%;padding-top:100%;background:#f0d9b5 url(pieces/board.svg) 0 0/100% 100%;border-radius:4px}
 .cg .marks,.cg .men,.cg .over{position:absolute;left:0;top:0;width:100%;height:100%}
 .cg .over{pointer-events:none}
 .cg b,.cg .men i{position:absolute;left:0;top:0;width:12.5%;height:12.5%}
